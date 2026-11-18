@@ -80,7 +80,6 @@ function Operation({
   const key = useMutationKey();
   const names: Record<string, string> = {
     ship: '确认顺丰发货',
-    pickup: '核验提货码',
     approve: '审核通过',
     reject: '拒绝售后',
     receive_return: '确认退货验收',
@@ -120,11 +119,6 @@ function Operation({
       {action === 'ship' && (
         <Form.Item name="TrackingNumber" label="顺丰运单号" rules={required}>
           <Input maxLength={100} />
-        </Form.Item>
-      )}
-      {action === 'pickup' && (
-        <Form.Item name="PickupCode" label="顾客提供的提货码" rules={required}>
-          <Input maxLength={16} />
         </Form.Item>
       )}
       {afterSale && (
@@ -401,21 +395,15 @@ export default function RetailOrders() {
                   !detail.AfterSales.some(
                     (a) => !['rejected', 'completed'].includes(a.Status)
                   ) && (
-                    <Button
-                      type="primary"
-                      onClick={() =>
-                        setOperation({
-                          action:
-                            detail.Order.DeliveryMethod === 'pickup'
-                              ? 'pickup'
-                              : 'ship',
-                        })
-                      }
-                    >
-                      {detail.Order.DeliveryMethod === 'pickup'
-                        ? '核验自提'
-                        : '填写发货'}
-                    </Button>
+                    detail.Order.DeliveryMethod === 'pickup' ? (
+                      <Typography.Text type="secondary">
+                        请在小程序的「店员工具」中扫码确认提货。
+                      </Typography.Text>
+                    ) : (
+                      <Button type="primary" onClick={() => setOperation({ action: 'ship' })}>
+                        填写发货
+                      </Button>
+                    )
                   )}
               </Space>
               <Descriptions

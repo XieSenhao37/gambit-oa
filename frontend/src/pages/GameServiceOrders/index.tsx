@@ -258,7 +258,7 @@ export default function GameServiceOrders() {
       : ['pending_confirm', 'pending_accept'].includes(o?.Status || '')
       ? ['accept', 'reject']
       : o?.Status === 'accepted'
-      ? ['dispatch', 'cancel']
+      ? o.DeliveryMethod === 'shipping' ? ['dispatch', 'cancel'] : ['cancel']
       : o?.Status === 'rented'
       ? ['return_complete', 'return', 'declare_loss']
       : o?.Status === 'inspection'
@@ -595,6 +595,13 @@ export default function GameServiceOrders() {
           o &&
           detail && (
             <>
+              {o.Status === 'accepted' && o.DeliveryMethod === 'pickup' && o.Kind !== 'buyout' && (
+                <Alert
+                  type="info"
+                  style={{ marginBottom: 16 }}
+                  message="请在小程序的「店员工具」中扫码确认提货。"
+                />
+              )}
               {o.ReturnRequestedAt &&
                 ['rented', 'inspection'].includes(o.Status) && (
                   <Alert

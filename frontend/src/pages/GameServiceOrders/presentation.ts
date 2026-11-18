@@ -34,11 +34,12 @@ export function readOrderFilters(search: string) {
     keyword: params.get('keyword') || '',
   };
 }
-export function orderAction(order: Pick<Order, 'Kind' | 'Status'>) {
+export function orderAction(order: Pick<Order, 'Kind' | 'Status' | 'DeliveryMethod'>) {
   if (order.Kind === 'buyout') return '';
   if (['pending_confirm', 'pending_accept'].includes(order.Status))
     return 'accept';
-  if (order.Status === 'accepted') return 'dispatch';
+  if (order.Status === 'accepted' && order.DeliveryMethod === 'shipping')
+    return 'dispatch';
   if (
     order.Kind === 'rental' &&
     ['rented', 'inspection'].includes(order.Status)
@@ -53,9 +54,7 @@ export function orderActionLabel(
   return action === 'accept'
     ? '确认订单'
     : action === 'dispatch'
-    ? order.DeliveryMethod === 'shipping'
-      ? '登记发货'
-      : '确认取货'
+    ? '登记发货'
     : action === 'return_complete'
     ? '确认归还'
     : '';
