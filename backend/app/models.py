@@ -85,6 +85,7 @@ class BoardGame(db.Model):
     name = db.Column(db.String(255), nullable=False, comment='名称')
     gstone_score = db.Column(db.Numeric(3,1), nullable=False, comment='集石评分')
     gstone_rank = db.Column(db.Integer, nullable=False, comment='集石排名')
+    list_sort_order = db.Column(db.Integer, nullable=False, default=0, comment='桌游清单置顶顺序，0表示不置顶')
     supported_players = db.Column(db.JSON, nullable=False, comment='支持人数列表')
     recommended_players = db.Column(db.JSON, nullable=False, comment='推荐人数列表')
     cover_url = db.Column(db.String(500), nullable=False, comment='封面图URL')

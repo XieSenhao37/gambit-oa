@@ -382,6 +382,7 @@ declare namespace API {
     Name: string;
     GstoneScore?: number;
     GstoneRank?: number;
+    ListSortOrder?: number;
     SupportedPlayers?: number[];
     RecommendedPlayers?: number[];
     CoverUrl: string;
@@ -411,6 +412,7 @@ declare namespace API {
     Name: string;
     GstoneScore?: number;
     GstoneRank?: number;
+    ListSortOrder?: number;
     SupportedPlayers: number[];
     RecommendedPlayers: number[];
     CoverUrl: string;

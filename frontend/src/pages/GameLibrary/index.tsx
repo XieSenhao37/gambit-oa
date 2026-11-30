@@ -46,6 +46,7 @@ const toStringList = (items?: string[]) =>
 const defaultValues = {
   GstoneScore: 0,
   GstoneRank: 0,
+  ListSortOrder: 0,
   SupportedPlayers: [1, 2, 3, 4],
   RecommendedPlayers: [2, 3, 4],
   Complexity: 5,
@@ -153,6 +154,7 @@ const GameLibraryPage: React.FC = () => {
     appendValue('Description', values.Description?.trim());
     appendValue('GstoneScore', Number(values.GstoneScore || 0));
     appendValue('GstoneRank', Number(values.GstoneRank || 0));
+    appendValue('ListSortOrder', Number(values.ListSortOrder || 0));
     appendValue('SupportedPlayers', toNumberList(values.SupportedPlayers));
     appendValue('RecommendedPlayers', toNumberList(values.RecommendedPlayers));
     appendValue('Complexity', Number(values.Complexity || 1));
@@ -313,6 +315,14 @@ const GameLibraryPage: React.FC = () => {
       search: false,
     },
     {
+      title: '清单置顶',
+      dataIndex: 'ListSortOrder',
+      width: 100,
+      search: false,
+      render: (_, record) =>
+        record.ListSortOrder ? `第 ${record.ListSortOrder} 位` : '未置顶',
+    },
+    {
       title: '人数',
       dataIndex: 'SupportedPlayers',
       width: 140,
@@ -398,7 +408,7 @@ const GameLibraryPage: React.FC = () => {
         headerTitle="桌游信息库"
         actionRef={actionRef}
         rowKey="Id"
-        scroll={{ x: 1400 }}
+        scroll={{ x: 1500 }}
         search={{
           labelWidth: 120,
           defaultCollapsed: false,
@@ -514,6 +524,13 @@ const GameLibraryPage: React.FC = () => {
               <InputNumber min={0} max={10} precision={1} step={0.1} />
             </Form.Item>
             <Form.Item label="排名" name="GstoneRank">
+              <InputNumber min={0} precision={0} />
+            </Form.Item>
+            <Form.Item
+              label="清单置顶顺序"
+              name="ListSortOrder"
+              extra="填 1、2、3 设置置顶次序；留空或填 0 表示不置顶"
+            >
               <InputNumber min={0} precision={0} />
             </Form.Item>
             <Form.Item label="难度（1-10）" name="Complexity">

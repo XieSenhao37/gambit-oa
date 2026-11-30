@@ -97,6 +97,7 @@ def _serialize_game(game, *, store_id=None, inventory=None):
         'Name': game.name,
         'GstoneScore': float(game.gstone_score) if game.gstone_score is not None else None,
         'GstoneRank': game.gstone_rank,
+        'ListSortOrder': game.list_sort_order or 0,
         'SupportedPlayers': _normalize_json(game.supported_players, default=[]),
         'RecommendedPlayers': _normalize_json(game.recommended_players, default=[]),
         'CoverUrl': game.cover_url,
@@ -186,6 +187,10 @@ def _build_game_payload(body, *, require_cover=False):
         'portability': (body.get('Portability') or '').strip(),
         'suitable_age': (body.get('SuitableAge') or '').strip(),
     }
+    # Older OA clients may update the rest of a game's profile without sending
+    # this newer field; preserve its pin position in that case.
+    if 'ListSortOrder' in body:
+        payload['list_sort_order'] = int_value('ListSortOrder', 0, minimum=0)
     # 先校验所有业务字段，再上传，避免无效表单也等待 COS。
     if cover_file:
         cover_url = _validate_and_upload_image(cover_file)
