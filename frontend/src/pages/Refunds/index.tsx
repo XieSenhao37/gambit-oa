@@ -45,7 +45,12 @@ const getOrderTitle = (record: API.RefundRequest) =>
   `订单 ${record.OrderId}`;
 
 const getOrderTypeMeta = (record: API.RefundRequest) =>
-  orderTypeMeta[record.OrderType] || {
+  record.OrderType === 'organization'
+    ? {
+        text: record.OrderSnapshot?.TypeText || '组局退款',
+        color: 'blue',
+      }
+    : orderTypeMeta[record.OrderType] || {
     text: record.OrderSnapshot?.TypeText || '未知类型',
     color: 'default',
   };
@@ -53,6 +58,9 @@ const getOrderTypeMeta = (record: API.RefundRequest) =>
 const getStatusMeta = (record: API.RefundRequest) => {
   if (record.OrderType === 'organization') {
     if (record.Status === 'pending_review') {
+      if (record.OrderSnapshot?.RegistrationPaymentType === 'registration_fee') {
+        return { text: '可操作退款', color: 'blue' };
+      }
       return record.OrderSnapshot?.RegistrationStatus === 2
         ? { text: '已取消 / 待处理', color: 'gold' }
         : { text: '待到店退款', color: 'blue' };
@@ -66,6 +74,7 @@ const getStatusMeta = (record: API.RefundRequest) => {
 
 const canBatchRefund = (record: API.RefundRequest) =>
   record.OrderType === 'organization' &&
+  record.OrderSnapshot?.RegistrationPaymentType !== 'registration_fee' &&
   record.Status === 'pending_review' &&
   record.OrderSnapshot?.RegistrationStatus === 1;
 
@@ -95,7 +104,7 @@ const RefundsPage: React.FC = () => {
         <Space direction="vertical" size={4}>
           <Text>退款总额：{formatPrice(totalAmount)}</Text>
           <Text type="secondary">
-            仅处理已报名、待到店退款的组局意向金。确认后将逐笔调用微信原路退款。
+            仅处理已报名、待到店退款的组局意向金。报名费请在单条记录中核对后退款。
           </Text>
         </Space>
       ),
@@ -162,14 +171,16 @@ const RefundsPage: React.FC = () => {
     const isOrganization = record.OrderType === 'organization';
     const isCancelledRegistration =
       isOrganization && record.OrderSnapshot?.RegistrationStatus === 2;
+    const isRegistrationFee =
+      isOrganization && record.OrderSnapshot?.RegistrationPaymentType === 'registration_fee';
     const isRetry = record.Status === 'refund_failed';
     Modal.confirm({
       title: isOrganization
         ? isRetry
-          ? '重试组局意向金退款？'
+          ? `重试组局${isRegistrationFee ? '报名费' : '意向金'}退款？`
           : isCancelledRegistration
           ? '确认退款已取消报名？'
-          : '确认用户到店并退款？'
+          : isRegistrationFee ? '确认退还组局报名费？' : '确认用户到店并退款？'
         : isRetry
         ? '重试退款？'
         : '通过退款申请？',
@@ -186,7 +197,9 @@ const RefundsPage: React.FC = () => {
           <Text type="secondary">
             {isCancelledRegistration
               ? '该用户已取消报名，不代表已到店；确认后仍会将意向金微信原路退款。'
-              : '确认后将调用微信支付，把该笔组局意向金微信原路退款。'}
+              : isRegistrationFee
+                ? '确认后将调用微信支付，把该笔组局报名费微信原路退回。'
+                : '确认后将调用微信支付，把该笔组局意向金微信原路退款。'}
           </Text>
         </Space>
       ) : (
@@ -197,7 +210,7 @@ const RefundsPage: React.FC = () => {
         : isOrganization
         ? isCancelledRegistration
           ? '确认原路退款'
-          : '确认到店并退款'
+          : isRegistrationFee ? '确认退款' : '确认到店并退款'
         : '通过并退款',
       cancelText: '取消',
       onOk: async () => {
@@ -221,7 +234,7 @@ const RefundsPage: React.FC = () => {
     const isOrganization = record.OrderType === 'organization';
     let remark = '';
     Modal.confirm({
-      title: isOrganization ? '标记该意向金不退款？' : '拒绝退款申请',
+      title: isOrganization ? `标记该组局${record.OrderSnapshot?.RegistrationPaymentType === 'registration_fee' ? '报名费' : '意向金'}不退款？` : '拒绝退款申请',
       content: (
         <Space direction="vertical" style={{ width: '100%' }}>
           <Text type="secondary">
@@ -474,7 +487,9 @@ const RefundsPage: React.FC = () => {
             disabled: batchApproving || !canBatchRefund(record),
             title: canBatchRefund(record)
               ? undefined
-              : '仅支持选择已报名、待到店退款的组局记录',
+              : record.OrderSnapshot?.RegistrationPaymentType === 'registration_fee'
+                ? '报名费请单条核对后操作退款'
+                : '仅支持选择已报名、待到店退款的组局记录',
           }),
           onChange: (keys, rows) => {
             setSelectedRowKeys(keys);

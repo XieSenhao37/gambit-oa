@@ -76,8 +76,10 @@ def _get_order_snapshot(refund_request, organization_participant=None):
             1: '已报名',
             2: '已取消',
         }.get(participant.status, '未知')
+        payment_type = getattr(activity, 'registration_payment_type', 'intent_deposit') if activity else 'intent_deposit'
+        payment_label = '组局报名费' if payment_type == 'registration_fee' else '组局意向金'
         return {
-            'TypeText': '组局意向金',
+            'TypeText': payment_label,
             'StatusText': registration_status_text,
             'Title': activity.title if activity else f'组局报名 {participant.id}',
             'Amount': _format_price(refund_request.amount),
@@ -88,6 +90,7 @@ def _get_order_snapshot(refund_request, organization_participant=None):
             'StoreName': activity.store.name if activity and activity.store else None,
             'ActivityStartTime': _format_time(activity.start_time) if activity else None,
             'RegistrationStatus': participant.status,
+            'RegistrationPaymentType': payment_type,
         }
 
     return None

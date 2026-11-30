@@ -359,6 +359,7 @@ declare namespace API {
       StoreName?: string;
       ActivityStartTime?: string;
       RegistrationStatus?: number;
+      RegistrationPaymentType?: 'intent_deposit' | 'registration_fee';
     };
   }
 
