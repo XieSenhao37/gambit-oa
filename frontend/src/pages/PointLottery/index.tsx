@@ -7,6 +7,7 @@ import {
   queryPointLotteryRecords,
   updatePointLotteryConfig,
   updatePointLotteryPrize,
+  updatePointLotteryPrizeStar,
   updatePointLotteryPrizeStatus,
 } from '@/services/point';
 import { PageContainer } from '@ant-design/pro-components';
@@ -36,6 +37,7 @@ type PrizeForm = {
   Weight: number;
   Stock: number;
   Sort: number;
+  IsStarred?: boolean;
 };
 
 const defaultConfig: API.PointLotteryConfig = {
@@ -62,6 +64,7 @@ const PointLotteryPage: React.FC = () => {
   const [savingConfig, setSavingConfig] = useState(false);
   const [savingPrize, setSavingPrize] = useState(false);
   const [statusLoadingId, setStatusLoadingId] = useState<number>();
+  const [starLoadingId, setStarLoadingId] = useState<number>();
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -145,7 +148,7 @@ const PointLotteryPage: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     prizeForm.resetFields();
-    prizeForm.setFieldsValue({ Type: 'none', Weight: 0, Stock: -1, Sort: 0 });
+    prizeForm.setFieldsValue({ Type: 'none', Weight: 0, Stock: -1, Sort: 0, IsStarred: false });
     setModalOpen(true);
   };
 
@@ -158,17 +161,22 @@ const PointLotteryPage: React.FC = () => {
       Weight: prize.Weight,
       Stock: prize.Stock,
       Sort: prize.Sort,
+      IsStarred: Boolean(prize.IsStarred),
     });
     setModalOpen(true);
   };
 
   const savePrize = async () => {
     const values = await prizeForm.validateFields();
+    const payload: PrizeForm = {
+      ...values,
+      IsStarred: values.Type === 'coupon' ? Boolean(values.IsStarred) : false,
+    };
     setSavingPrize(true);
     try {
       const response = editing
-        ? await updatePointLotteryPrize(editing.Id, values)
-        : await createPointLotteryPrize(values);
+        ? await updatePointLotteryPrize(editing.Id, payload)
+        : await createPointLotteryPrize(payload);
       if (response.Code === 0) {
         message.success(editing ? '奖品已保存' : '奖品已添加');
         setModalOpen(false);
@@ -196,6 +204,21 @@ const PointLotteryPage: React.FC = () => {
     }
   };
 
+  const changeStar = async (prize: API.PointLotteryPrize, isStarred: boolean) => {
+    setStarLoadingId(prize.Id);
+    try {
+      const response = await updatePointLotteryPrizeStar(prize.Id, isStarred);
+      if (response.Code === 0) {
+        message.success(isStarred ? '已设为星标奖品' : '已取消星标');
+        await loadPrizes();
+      } else {
+        message.error(response.Message || '星标更新失败');
+      }
+    } finally {
+      setStarLoadingId(undefined);
+    }
+  };
+
   const removePrize = async (prize: API.PointLotteryPrize) => {
     const response = await deletePointLotteryPrize(prize.Id);
     if (response.Code === 0) {
@@ -206,8 +229,20 @@ const PointLotteryPage: React.FC = () => {
     }
   };
 
+  const enabledPrizeCount = prizes.filter((item) => item.Status === 1).length;
+
   const prizeColumns: ColumnsType<API.PointLotteryPrize> = [
-    { title: '奖品名称', dataIndex: 'Name', width: 160 },
+    {
+      title: '奖品名称',
+      dataIndex: 'Name',
+      width: 200,
+      render: (value: string, row) => (
+        <Space size={6}>
+          <span>{value}</span>
+          {row.IsStarred && <Tag color="gold">星标</Tag>}
+        </Space>
+      ),
+    },
     {
       title: '奖品类型',
       dataIndex: 'Type',
@@ -215,6 +250,20 @@ const PointLotteryPage: React.FC = () => {
       render: (value: API.PointLotteryPrize['Type']) => value === 'coupon' ? '优惠券' : '谢谢参与',
     },
     { title: '优惠券活动', dataIndex: 'CouponPromotionTitle', render: (value) => value || '—' },
+    {
+      title: '星标奖品',
+      dataIndex: 'IsStarred',
+      width: 110,
+      render: (value: boolean, row) => row.Type === 'coupon' ? (
+        <Switch
+          checked={Boolean(value)}
+          loading={starLoadingId === row.Id}
+          checkedChildren="星标"
+          unCheckedChildren="普通"
+          onChange={(checked) => void changeStar(row, checked)}
+        />
+      ) : '—',
+    },
     { title: '权重', dataIndex: 'Weight', width: 90 },
     {
       title: '中奖概率',
@@ -264,7 +313,16 @@ const PointLotteryPage: React.FC = () => {
   const recordColumns: ColumnsType<API.PointLotteryRecord> = [
     { title: '时间', dataIndex: 'CreatedAt', width: 180 },
     { title: '玩家昵称', dataIndex: 'NickName', width: 160 },
-    { title: '奖品', dataIndex: 'PrizeName' },
+    {
+      title: '奖品',
+      dataIndex: 'PrizeName',
+      render: (value: string, row) => (
+        <Space size={6}>
+          <span>{value}</span>
+          {row.IsStarred && <Tag color="gold">星标</Tag>}
+        </Space>
+      ),
+    },
     {
       title: '奖品类型',
       dataIndex: 'PrizeType',
@@ -307,10 +365,17 @@ const PointLotteryPage: React.FC = () => {
 
   const prizesTab = (
     <Card
-      title="抽奖奖品"
+      title={(
+        <Space size={10}>
+          <span>抽奖奖品</span>
+          <Tag color={enabledPrizeCount === 8 ? 'green' : 'orange'}>
+            当前启用 {enabledPrizeCount} / 8
+          </Tag>
+        </Space>
+      )}
       extra={<Button type="primary" onClick={openCreate}>新增奖品</Button>}
     >
-      <p>中奖概率按当前启用且有库存的奖品权重计算；库存为 -1 表示不限。</p>
+      <p>小程序为固定 8 格九宫格抽奖（开启活动须固定配置 8 个启用奖品）；设为「星标奖品」的优惠券会在九宫格与中奖弹幕中高亮突出显示。库存为 -1 表示不限。</p>
       <Table<API.PointLotteryPrize>
         rowKey="Id"
         size="middle"
@@ -379,23 +444,40 @@ const PointLotteryPage: React.FC = () => {
             <Input maxLength={30} showCount />
           </Form.Item>
           <Form.Item label="奖品类型" name="Type" rules={[{ required: true }]}>
-            <Select options={[{ value: 'coupon', label: '优惠券' }, { value: 'none', label: '谢谢参与' }]} />
+            <Select
+              options={[{ value: 'coupon', label: '优惠券' }, { value: 'none', label: '谢谢参与' }]}
+              onChange={(value) => {
+                if (value !== 'coupon') {
+                  prizeForm.setFieldValue('IsStarred', false);
+                }
+              }}
+            />
           </Form.Item>
           {prizeType === 'coupon' && (
-            <Form.Item
-              label="优惠券活动"
-              name="CouponPromotionId"
-              rules={[{ required: true, message: '请选择优惠券活动' }]}
-            >
-              <Select
-                showSearch
-                optionFilterProp="label"
-                options={promotions.map((promotion) => ({
-                  value: promotion.Id,
-                  label: `${promotion.Title}（${promotion.ActivityName}，可用 ${promotion.Available} 张）`,
-                }))}
-              />
-            </Form.Item>
+            <>
+              <Form.Item
+                label="优惠券活动"
+                name="CouponPromotionId"
+                rules={[{ required: true, message: '请选择优惠券活动' }]}
+              >
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  options={promotions.map((promotion) => ({
+                    value: promotion.Id,
+                    label: `${promotion.Title}（${promotion.ActivityName}，可用 ${promotion.Available} 张）`,
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item
+                label="星标奖品"
+                name="IsStarred"
+                valuePropName="checked"
+                tooltip="开启后在小程序九宫格和中奖弹幕中以专属高亮样式突出展示"
+              >
+                <Switch checkedChildren="星标" unCheckedChildren="普通" />
+              </Form.Item>
+            </>
           )}
           <Form.Item label="权重" name="Weight" rules={[{ required: true, type: 'number', min: 0, max: 1_000_000 }]}>
             <InputNumber min={0} max={1_000_000} precision={0} style={{ width: '100%' }} />

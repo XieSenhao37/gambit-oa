@@ -1055,6 +1055,7 @@ declare namespace API {
     IssuedCount: number;
     Sort: number;
     Status: number;
+    IsStarred: boolean;
     Available: number;
     Probability: number;
   }
@@ -1075,6 +1076,7 @@ declare namespace API {
     Avatar: string;
     PrizeName: string;
     PrizeType: 'coupon' | 'none';
+    IsStarred: boolean;
     CostPoints: number;
     CouponRecordId?: number | null;
   }

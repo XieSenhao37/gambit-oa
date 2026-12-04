@@ -179,6 +179,7 @@ export async function createPointLotteryPrize(data: {
   Weight: number;
   Stock: number;
   Sort: number;
+  IsStarred?: boolean;
 }) {
   return request<API.Response<{ Id: number }>>('/admin_api/point-lottery/v1/prizes', {
     method: 'POST',
@@ -193,6 +194,7 @@ export async function updatePointLotteryPrize(id: number, data: {
   Weight: number;
   Stock: number;
   Sort: number;
+  IsStarred?: boolean;
 }) {
   return request<API.Response<{ Id: number }>>(`/admin_api/point-lottery/v1/prizes/${id}`, {
     method: 'PUT',
@@ -204,6 +206,13 @@ export async function updatePointLotteryPrizeStatus(id: number, status: 0 | 1) {
   return request<API.Response<{ Id: number; Status: number }>>(
     `/admin_api/point-lottery/v1/prizes/${id}/status`,
     { method: 'PATCH', data: { Status: status } },
+  );
+}
+
+export async function updatePointLotteryPrizeStar(id: number, isStarred: boolean) {
+  return request<API.Response<{ Id: number; IsStarred: boolean }>>(
+    `/admin_api/point-lottery/v1/prizes/${id}/star`,
+    { method: 'PATCH', data: { IsStarred: isStarred } },
   );
 }
 

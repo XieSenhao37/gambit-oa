@@ -318,6 +318,7 @@ class PointLotteryPrize(db.Model):
     issued_count = db.Column(db.Integer, nullable=False, default=0)
     sort = db.Column(db.Integer, nullable=False, default=0)
     status = db.Column(db.SmallInteger, nullable=False, default=1)
+    is_starred = db.Column(db.Boolean, nullable=False, default=False)
 
 
 class PointLotteryDraw(db.Model):
@@ -331,6 +332,7 @@ class PointLotteryDraw(db.Model):
     prize_id = db.Column(db.Integer, nullable=False)
     prize_name = db.Column(db.String(30), nullable=False)
     prize_type = db.Column(db.String(16), nullable=False, index=True)
+    is_starred = db.Column(db.Boolean, nullable=False, default=False)
     coupon_promotion_id = db.Column(db.Integer)
     coupon_record_id = db.Column(db.Integer)
     nick_name = db.Column(db.String(60), nullable=False, default='')

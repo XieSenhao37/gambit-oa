@@ -12,6 +12,7 @@ from app.security.policy import audit
 point_lottery_bp = Blueprint('point_lottery', __name__)
 CONFIG_KEY = 'PointLotteryConfig'
 REFERRAL_COUPON_PROMOTION_ID = 11
+REQUIRED_ENABLED_PRIZES = 8
 SHANGHAI_TZ = ZoneInfo('Asia/Shanghai')
 DEFAULT_CONFIG = {'Enabled': False, 'CostPoints': 1, 'DailyLimit': 0, 'RulesText': ''}
 
@@ -67,14 +68,18 @@ def _enabled_prizes():
     ).all()
 
 
-def _validate_enabled_prizes():
+def _validate_enabled_prizes(previous_enabled_count=None):
     if not _config_value(_config_row())['Enabled']:
         return
     prizes = _enabled_prizes()
-    if not 2 <= len(prizes) <= 8:
-        raise ValueError('活动开启时须配置 2 至 8 个启用奖品')
     if not any(prize.weight > 0 for prize in prizes):
         raise ValueError('活动开启时至少需要一个权重大于 0 的奖品')
+    if previous_enabled_count is not None and previous_enabled_count < REQUIRED_ENABLED_PRIZES:
+        if not previous_enabled_count <= len(prizes) <= REQUIRED_ENABLED_PRIZES:
+            raise ValueError('九宫格活动开启时须固定配置 8 个启用奖品')
+        return
+    if len(prizes) != REQUIRED_ENABLED_PRIZES:
+        raise ValueError('九宫格活动开启时须固定配置 8 个启用奖品')
 
 
 def _validate_prize(body):
@@ -84,10 +89,13 @@ def _validate_prize(body):
     stock = body.get('Stock')
     sort = body.get('Sort', 0)
     promotion_id = body.get('CouponPromotionId')
+    is_starred = body.get('IsStarred', False)
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 30:
         raise ValueError('奖品名称须为 1 至 30 个字符')
     if prize_type not in ('coupon', 'none'):
         raise ValueError('奖品类型无效')
+    if not isinstance(is_starred, bool):
+        raise ValueError('星标参数无效')
     if not _is_int(weight) or not 0 <= weight <= 1_000_000:
         raise ValueError('权重须为 0 至 1000000 的整数')
     if not _is_int(stock) or (stock != -1 and stock < 0):
@@ -97,8 +105,11 @@ def _validate_prize(body):
     if prize_type == 'coupon':
         if not _active_promotion(promotion_id, _now()):
             raise ValueError('请选择有效的非邀请优惠券活动')
-    elif promotion_id not in (None, ''):
-        raise ValueError('谢谢参与奖品不能关联优惠券活动')
+    else:
+        if promotion_id not in (None, ''):
+            raise ValueError('谢谢参与奖品不能关联优惠券活动')
+        if is_starred:
+            raise ValueError('谢谢参与不能设为星标奖品')
     return {
         'name': name.strip(),
         'prize_type': prize_type,
@@ -106,6 +117,7 @@ def _validate_prize(body):
         'weight': weight,
         'stock': stock,
         'sort': sort,
+        'is_starred': is_starred if prize_type == 'coupon' else False,
     }
 
 
@@ -131,6 +143,7 @@ def _prize_view(prize, now, probabilities):
         'IssuedCount': prize.issued_count,
         'Sort': prize.sort,
         'Status': prize.status,
+        'IsStarred': bool(prize.is_starred),
         'Available': available,
         'Probability': probabilities.get(prize.id, 0),
     }
@@ -160,8 +173,8 @@ def update_config():
     try:
         if enabled:
             prizes = _enabled_prizes()
-            if not 2 <= len(prizes) <= 8:
-                raise ValueError('开启活动前须配置 2 至 8 个启用奖品')
+            if len(prizes) != REQUIRED_ENABLED_PRIZES:
+                raise ValueError('开启活动前须固定配置 8 个启用奖品')
             if not any(prize.weight > 0 for prize in prizes):
                 raise ValueError('开启活动前至少需要一个权重大于 0 的奖品')
         now = datetime.utcnow()
@@ -230,12 +243,13 @@ def list_coupon_promotions():
 def create_prize():
     body = request.get_json(silent=True) or {}
     try:
+        previous_enabled_count = len(_enabled_prizes())
         values = _validate_prize(body)
         now = datetime.utcnow()
         prize = PointLotteryPrize(**values, created_at=now, updated_at=now, status=1)
         db.session.add(prize)
         db.session.flush()
-        _validate_enabled_prizes()
+        _validate_enabled_prizes(previous_enabled_count)
         audit('point-lottery:prize', str(prize.id), values)
         db.session.commit()
     except ValueError as error:
@@ -250,12 +264,13 @@ def update_prize(prize_id):
     prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
     body = request.get_json(silent=True) or {}
     try:
+        previous_enabled_count = len(_enabled_prizes())
         values = _validate_prize(body)
         for key, value in values.items():
             setattr(prize, key, value)
         prize.updated_at = datetime.utcnow()
         db.session.flush()
-        _validate_enabled_prizes()
+        _validate_enabled_prizes(previous_enabled_count)
         audit('point-lottery:prize', str(prize.id), values)
         db.session.commit()
     except ValueError as error:
@@ -271,11 +286,12 @@ def update_prize_status(prize_id):
     status = body.get('Status')
     if not _is_int(status) or status not in (0, 1):
         return jsonify({'Code': 1, 'Message': '状态无效', 'Data': None}), 400
+    previous_enabled_count = len(_enabled_prizes())
     prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
     prize.status = status
     prize.updated_at = datetime.utcnow()
     try:
-        _validate_enabled_prizes()
+        _validate_enabled_prizes(previous_enabled_count)
         audit('point-lottery:prize-status', str(prize.id), {'Status': status})
         db.session.commit()
     except ValueError as error:
@@ -284,14 +300,32 @@ def update_prize_status(prize_id):
     return jsonify({'Code': 0, 'Message': '保存成功', 'Data': {'Id': prize.id, 'Status': prize.status}})
 
 
+@point_lottery_bp.patch('/prizes/<int:prize_id>/star')
+@login_required('point-lottery')
+def update_prize_star(prize_id):
+    body = request.get_json(silent=True) or {}
+    is_starred = body.get('IsStarred')
+    if not isinstance(is_starred, bool):
+        return jsonify({'Code': 1, 'Message': '星标参数无效', 'Data': None}), 400
+    prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
+    if prize.prize_type != 'coupon':
+        return jsonify({'Code': 1, 'Message': '仅优惠券奖品可设为星标奖品', 'Data': None}), 400
+    prize.is_starred = is_starred
+    prize.updated_at = datetime.utcnow()
+    audit('point-lottery:prize-star', str(prize.id), {'IsStarred': is_starred})
+    db.session.commit()
+    return jsonify({'Code': 0, 'Message': '保存成功', 'Data': {'Id': prize.id, 'IsStarred': bool(prize.is_starred)}})
+
+
 @point_lottery_bp.delete('/prizes/<int:prize_id>')
 @login_required('point-lottery')
 def delete_prize(prize_id):
+    previous_enabled_count = len(_enabled_prizes())
     prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
     prize.deleted_at = datetime.utcnow()
     prize.updated_at = datetime.utcnow()
     try:
-        _validate_enabled_prizes()
+        _validate_enabled_prizes(previous_enabled_count)
         audit('point-lottery:prize-delete', str(prize.id))
         db.session.commit()
     except ValueError as error:
@@ -330,6 +364,7 @@ def list_records():
         'Avatar': row.avatar,
         'PrizeName': row.prize_name,
         'PrizeType': row.prize_type,
+        'IsStarred': bool(row.is_starred),
         'CostPoints': row.cost_points,
         'CouponRecordId': row.coupon_record_id,
     } for row in rows]

@@ -76,13 +76,14 @@ class PointLotteryTest(unittest.TestCase):
             headers={'Authorization': 'Bearer point-lottery-test', 'X-Store-ID': '1'},
         )
 
-    def create_prize(self, name, prize_type='none', weight=1, stock=-1, promotion_id=None):
+    def create_prize(self, name, prize_type='none', weight=1, stock=-1, promotion_id=None, is_starred=False):
         payload = {
             'Name': name,
             'Type': prize_type,
             'Weight': weight,
             'Stock': stock,
             'Sort': 0,
+            'IsStarred': is_starred,
         }
         if promotion_id is not None:
             payload['CouponPromotionId'] = promotion_id
@@ -107,12 +108,52 @@ class PointLotteryTest(unittest.TestCase):
             'RulesText': '',
         })
         self.assertEqual(self.enable().status_code, 400)
-        self.create_prize('谢谢参与', weight=0)
+        for index in range(7):
+            self.create_prize(f'谢谢参与{index + 1}', weight=0)
         self.assertEqual(self.enable().status_code, 400)
-        self.create_prize('优惠券', 'coupon', weight=1, promotion_id=12)
+        self.create_prize('谢谢参与8', weight=0)
+        self.assertEqual(self.enable().status_code, 400)
+        self.assertEqual(self.call('post', '/prizes', {
+            'Name': '第9个',
+            'Type': 'coupon',
+            'Weight': 1,
+            'Stock': -1,
+            'Sort': 0,
+            'CouponPromotionId': 12,
+        }).status_code, 200)
+        self.assertEqual(self.enable().status_code, 400)
+
+        rows = self.call('get', '/prizes').json['Data']['Items']
+        self.assertEqual(self.call('delete', f"/prizes/{rows[0]['Id']}").status_code, 200)
         response = self.enable()
         self.assertEqual(response.status_code, 200, response.json)
         self.assertTrue(response.json['Data']['Enabled'])
+
+        # Adding a 9th enabled prize while enabled is rejected.
+        self.assertEqual(self.call('post', '/prizes', {
+            'Name': '超出上限',
+            'Type': 'none',
+            'Weight': 1,
+            'Stock': -1,
+            'Sort': 0,
+        }).status_code, 400)
+
+    def test_legacy_under_eight_pool_can_expand_up_to_eight(self):
+        self.create_prize('优惠券', 'coupon', weight=1, promotion_id=12, is_starred=True)
+        none_id = self.create_prize('谢谢参与', weight=1)
+        from app.models import Config
+        db.session.add(Config(
+            config_key='PointLotteryConfig',
+            config_value={'Enabled': True, 'CostPoints': 10, 'DailyLimit': 0, 'RulesText': ''},
+        ))
+        db.session.commit()
+
+        self.assertEqual(self.call('patch', f'/prizes/{none_id}/status', {'Status': 0}).status_code, 400)
+        for i in range(6):
+            self.create_prize(f'补位{i}', weight=1)
+        self.assertEqual(self.call('post', '/prizes', {
+            'Name': '第9个', 'Type': 'none', 'Weight': 1, 'Stock': -1, 'Sort': 0,
+        }).status_code, 400)
 
     def test_prize_validation_inventory_probability_and_soft_delete(self):
         invalid = [
@@ -123,13 +164,17 @@ class PointLotteryTest(unittest.TestCase):
             {'Name': '券', 'Type': 'coupon', 'Weight': 1, 'Stock': -1, 'Sort': 0, 'CouponPromotionId': 11},
             {'Name': '券', 'Type': 'coupon', 'Weight': 1, 'Stock': -1, 'Sort': 0, 'CouponPromotionId': 999},
             {'Name': '谢谢参与', 'Type': 'none', 'Weight': 1, 'Stock': -1, 'Sort': 0, 'CouponPromotionId': 12},
+            {'Name': '谢谢参与', 'Type': 'none', 'Weight': 1, 'Stock': -1, 'Sort': 0, 'IsStarred': True},
+            {'Name': '券', 'Type': 'coupon', 'Weight': 1, 'Stock': -1, 'Sort': 0, 'CouponPromotionId': 12, 'IsStarred': 'yes'},
         ]
         for payload in invalid:
             with self.subTest(payload=payload):
                 self.assertEqual(self.call('post', '/prizes', payload).status_code, 400)
 
-        coupon_id = self.create_prize('优惠券', 'coupon', weight=3, stock=5, promotion_id=12)
+        coupon_id = self.create_prize('优惠券', 'coupon', weight=3, stock=5, promotion_id=12, is_starred=True)
         none_id = self.create_prize('谢谢参与', weight=1)
+        for index in range(6):
+            self.create_prize(f'陪跑{index}', weight=0)
         self.assertEqual(self.enable().status_code, 200)
 
         rows = self.call('get', '/prizes').json['Data']['Items']
@@ -137,7 +182,14 @@ class PointLotteryTest(unittest.TestCase):
         none = next(item for item in rows if item['Id'] == none_id)
         self.assertEqual(coupon['Available'], 5)
         self.assertEqual(coupon['Probability'], 75)
+        self.assertTrue(coupon['IsStarred'])
         self.assertEqual(none['Probability'], 25)
+        self.assertFalse(none['IsStarred'])
+
+        self.assertEqual(self.call('patch', f'/prizes/{none_id}/star', {'IsStarred': True}).status_code, 400)
+        unstar_resp = self.call('patch', f'/prizes/{coupon_id}/star', {'IsStarred': False})
+        self.assertEqual(unstar_resp.status_code, 200, unstar_resp.json)
+        self.assertFalse(unstar_resp.json['Data']['IsStarred'])
 
         db.session.add(CouponRecord(
             promotion_id=12,
@@ -168,6 +220,7 @@ class PointLotteryTest(unittest.TestCase):
                 prize_id=1,
                 prize_name='周末券',
                 prize_type='coupon',
+                is_starred=True,
                 nick_name='小明',
                 avatar='https://example.test/avatar.png',
             ),
@@ -179,6 +232,7 @@ class PointLotteryTest(unittest.TestCase):
                 prize_id=2,
                 prize_name='谢谢参与',
                 prize_type='none',
+                is_starred=False,
                 nick_name='小红',
             ),
         ])
@@ -198,6 +252,7 @@ class PointLotteryTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json['Data']['Total'], 1)
         self.assertEqual(response.json['Data']['Items'][0]['PrizeName'], '周末券')
+        self.assertTrue(response.json['Data']['Items'][0]['IsStarred'])
 
         expenses = self.client.get(
             '/admin_api/settlement/v1/expenses',
