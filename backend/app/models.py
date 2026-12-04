@@ -303,6 +303,45 @@ class CouponRecord(db.Model):
     share_id = db.Column(db.String(255), comment='分享渠道 id')
 
 
+class PointLotteryPrize(db.Model):
+    __tablename__ = 'point_lottery_prizes'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    created_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime)
+    deleted_at = db.Column(db.DateTime, index=True)
+    name = db.Column(db.String(30), nullable=False)
+    prize_type = db.Column(db.String(16), nullable=False)
+    coupon_promotion_id = db.Column(db.Integer)
+    weight = db.Column(db.Integer, nullable=False, default=0)
+    stock = db.Column(db.Integer, nullable=False, default=-1)
+    issued_count = db.Column(db.Integer, nullable=False, default=0)
+    sort = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.SmallInteger, nullable=False, default=1)
+
+
+class PointLotteryDraw(db.Model):
+    __tablename__ = 'point_lottery_draws'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    created_at = db.Column(db.DateTime, nullable=False, index=True)
+    open_id = db.Column(db.String(60), nullable=False, index=True)
+    request_key = db.Column(db.String(64), nullable=False)
+    cost_points = db.Column(db.Integer, nullable=False)
+    prize_id = db.Column(db.Integer, nullable=False)
+    prize_name = db.Column(db.String(30), nullable=False)
+    prize_type = db.Column(db.String(16), nullable=False, index=True)
+    coupon_promotion_id = db.Column(db.Integer)
+    coupon_record_id = db.Column(db.Integer)
+    nick_name = db.Column(db.String(60), nullable=False, default='')
+    avatar = db.Column(db.String(1024), nullable=False, default='')
+    __table_args__ = (
+        db.UniqueConstraint('open_id', 'request_key', name='uq_point_lottery_draw_open_request'),
+        db.Index('idx_point_lottery_draw_open_created', 'open_id', 'created_at'),
+        db.Index('idx_point_lottery_draw_type_id', 'prize_type', 'id'),
+    )
+
+
 class ReferralRecord(db.Model):
     __tablename__ = 'referral_records'
 

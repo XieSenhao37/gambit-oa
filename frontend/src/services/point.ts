@@ -150,3 +150,77 @@ export async function updatePointConfig(data: API.PointConfig) {
     data,
   });
 }
+
+export async function getPointLotteryConfig() {
+  return request<API.Response<API.PointLotteryConfig>>('/admin_api/point-lottery/v1/config');
+}
+
+export async function updatePointLotteryConfig(data: API.PointLotteryConfig) {
+  return request<API.Response<API.PointLotteryConfig>>('/admin_api/point-lottery/v1/config', {
+    method: 'PUT',
+    data,
+  });
+}
+
+export async function queryPointLotteryPrizes() {
+  return request<API.Response<{ Items: API.PointLotteryPrize[] }>>('/admin_api/point-lottery/v1/prizes');
+}
+
+export async function queryPointLotteryCouponPromotions() {
+  return request<API.Response<{ Items: API.PointLotteryCouponPromotion[] }>>(
+    '/admin_api/point-lottery/v1/coupon-promotions',
+  );
+}
+
+export async function createPointLotteryPrize(data: {
+  Name: string;
+  Type: 'coupon' | 'none';
+  CouponPromotionId?: number;
+  Weight: number;
+  Stock: number;
+  Sort: number;
+}) {
+  return request<API.Response<{ Id: number }>>('/admin_api/point-lottery/v1/prizes', {
+    method: 'POST',
+    data,
+  });
+}
+
+export async function updatePointLotteryPrize(id: number, data: {
+  Name: string;
+  Type: 'coupon' | 'none';
+  CouponPromotionId?: number;
+  Weight: number;
+  Stock: number;
+  Sort: number;
+}) {
+  return request<API.Response<{ Id: number }>>(`/admin_api/point-lottery/v1/prizes/${id}`, {
+    method: 'PUT',
+    data,
+  });
+}
+
+export async function updatePointLotteryPrizeStatus(id: number, status: 0 | 1) {
+  return request<API.Response<{ Id: number; Status: number }>>(
+    `/admin_api/point-lottery/v1/prizes/${id}/status`,
+    { method: 'PATCH', data: { Status: status } },
+  );
+}
+
+export async function deletePointLotteryPrize(id: number) {
+  return request<API.Response<{ Id: number }>>(`/admin_api/point-lottery/v1/prizes/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function queryPointLotteryRecords(params: {
+  PageNo: number;
+  PageSize: number;
+  NickName?: string;
+  PrizeType?: 'coupon' | 'none';
+}) {
+  return request<API.Response<{ Items: API.PointLotteryRecord[]; Total: number }>>(
+    '/admin_api/point-lottery/v1/records',
+    { params },
+  );
+}

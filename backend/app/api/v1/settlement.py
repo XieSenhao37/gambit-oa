@@ -277,6 +277,8 @@ def expenses():
         if e.kind=='redeem':
             order=PointRedeemOrder.query.execution_options(global_reference_check=True).filter_by(id=e.source_id).first()
             label=f'{order.product_name} × {order.quantity}' if order else f'积分兑换 #{e.source_id}'
+        elif e.kind=='lottery':
+            label=f'积分转盘抽奖 #{e.source_id}'
         items.append(dict(expense_view(e),source_name=label,report_status=report.status if report else None))
     return result({'Items':items,'Total':q.count()})
 

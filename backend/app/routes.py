@@ -16,6 +16,7 @@ from app.api.v1.dish import dish_bp
 from app.api.v1.stats import stats_bp
 from app.api.v1.wallet import wallet_bp
 from app.api.v1.point import point_bp
+from app.api.v1.point_lottery import point_lottery_bp
 from app.api.v1.store import store_bp
 from app.api.v1.month_card import month_card_bp
 
@@ -43,6 +44,7 @@ api_v1.register_blueprint(dish_bp, url_prefix='/dish/v1')
 api_v1.register_blueprint(stats_bp, url_prefix='/stats/v1')
 api_v1.register_blueprint(wallet_bp, url_prefix='/wallet/v1')
 api_v1.register_blueprint(point_bp, url_prefix='/point/v1')
+api_v1.register_blueprint(point_lottery_bp, url_prefix='/point-lottery/v1')
 api_v1.register_blueprint(store_bp, url_prefix='/store/v1')
 api_v1.register_blueprint(month_card_bp, url_prefix='/month-card/v1')
 

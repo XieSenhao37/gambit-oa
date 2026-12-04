@@ -1,0 +1,340 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from flask import Blueprint, jsonify, request
+from sqlalchemy import func
+
+from app import db
+from app.middlewares.auth import login_required
+from app.models import Config, CouponPromotion, CouponRecord, PointLotteryDraw, PointLotteryPrize
+from app.security.policy import audit
+
+point_lottery_bp = Blueprint('point_lottery', __name__)
+CONFIG_KEY = 'PointLotteryConfig'
+REFERRAL_COUPON_PROMOTION_ID = 11
+SHANGHAI_TZ = ZoneInfo('Asia/Shanghai')
+DEFAULT_CONFIG = {'Enabled': False, 'CostPoints': 1, 'DailyLimit': 0, 'RulesText': ''}
+
+
+def _now():
+    return datetime.now(SHANGHAI_TZ).replace(tzinfo=None)
+
+
+def _config_row():
+    return Config.query.filter_by(config_key=CONFIG_KEY).first()
+
+
+def _config_value(row=None):
+    value = DEFAULT_CONFIG.copy()
+    if row and isinstance(row.config_value, dict):
+        for key in value:
+            if key in row.config_value:
+                value[key] = row.config_value[key]
+    return value
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _issued_count(promotion_id):
+    return db.session.query(func.count(CouponRecord.id)).filter(
+        CouponRecord.promotion_id == promotion_id,
+        CouponRecord.deleted_at.is_(None),
+    ).scalar() or 0
+
+
+def _promotion_available(promotion, now):
+    return max(0, promotion.count - (promotion.raffle_reserved or 0) - _issued_count(promotion.id))
+
+
+def _active_promotion(promotion_id, now):
+    if not _is_int(promotion_id) or promotion_id <= 0 or promotion_id == REFERRAL_COUPON_PROMOTION_ID:
+        return None
+    promotion = CouponPromotion.query.filter(
+        CouponPromotion.id == promotion_id,
+        CouponPromotion.deleted_at.is_(None),
+        CouponPromotion.start_date <= now,
+        CouponPromotion.end_date > now,
+    ).first()
+    return promotion
+
+
+def _enabled_prizes():
+    return PointLotteryPrize.query.filter(
+        PointLotteryPrize.deleted_at.is_(None),
+        PointLotteryPrize.status == 1,
+    ).all()
+
+
+def _validate_enabled_prizes():
+    if not _config_value(_config_row())['Enabled']:
+        return
+    prizes = _enabled_prizes()
+    if not 2 <= len(prizes) <= 8:
+        raise ValueError('活动开启时须配置 2 至 8 个启用奖品')
+    if not any(prize.weight > 0 for prize in prizes):
+        raise ValueError('活动开启时至少需要一个权重大于 0 的奖品')
+
+
+def _validate_prize(body):
+    name = body.get('Name')
+    prize_type = body.get('Type')
+    weight = body.get('Weight')
+    stock = body.get('Stock')
+    sort = body.get('Sort', 0)
+    promotion_id = body.get('CouponPromotionId')
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 30:
+        raise ValueError('奖品名称须为 1 至 30 个字符')
+    if prize_type not in ('coupon', 'none'):
+        raise ValueError('奖品类型无效')
+    if not _is_int(weight) or not 0 <= weight <= 1_000_000:
+        raise ValueError('权重须为 0 至 1000000 的整数')
+    if not _is_int(stock) or (stock != -1 and stock < 0):
+        raise ValueError('库存须为 -1 或非负整数')
+    if not _is_int(sort):
+        raise ValueError('排序须为整数')
+    if prize_type == 'coupon':
+        if not _active_promotion(promotion_id, _now()):
+            raise ValueError('请选择有效的非邀请优惠券活动')
+    elif promotion_id not in (None, ''):
+        raise ValueError('谢谢参与奖品不能关联优惠券活动')
+    return {
+        'name': name.strip(),
+        'prize_type': prize_type,
+        'coupon_promotion_id': promotion_id if prize_type == 'coupon' else None,
+        'weight': weight,
+        'stock': stock,
+        'sort': sort,
+    }
+
+
+def _prize_view(prize, now, probabilities):
+    promotion = db.session.get(CouponPromotion, prize.coupon_promotion_id) if prize.coupon_promotion_id else None
+    available = max(0, prize.stock - prize.issued_count) if prize.stock >= 0 else -1
+    promotion_title = None
+    if prize.prize_type == 'coupon':
+        promotion = _active_promotion(prize.coupon_promotion_id, now)
+        if promotion:
+            available = min(available, _promotion_available(promotion, now)) if available >= 0 else _promotion_available(promotion, now)
+            promotion_title = promotion.title
+        else:
+            available = 0
+    return {
+        'Id': prize.id,
+        'Name': prize.name,
+        'Type': prize.prize_type,
+        'CouponPromotionId': prize.coupon_promotion_id,
+        'CouponPromotionTitle': promotion_title,
+        'Weight': prize.weight,
+        'Stock': prize.stock,
+        'IssuedCount': prize.issued_count,
+        'Sort': prize.sort,
+        'Status': prize.status,
+        'Available': available,
+        'Probability': probabilities.get(prize.id, 0),
+    }
+
+
+@point_lottery_bp.get('/config')
+@login_required('point-lottery')
+def get_config():
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': _config_value(_config_row())})
+
+
+@point_lottery_bp.put('/config')
+@login_required('point-lottery')
+def update_config():
+    body = request.get_json(silent=True) or {}
+    enabled = body.get('Enabled')
+    cost = body.get('CostPoints')
+    limit = body.get('DailyLimit')
+    rules = body.get('RulesText', '')
+    if not isinstance(enabled, bool) or not _is_int(cost) or cost < 1:
+        return jsonify({'Code': 1, 'Message': '每次消耗积分须为大于等于 1 的整数', 'Data': None}), 400
+    if not _is_int(limit) or limit < 0:
+        return jsonify({'Code': 1, 'Message': '每日上限须为非负整数', 'Data': None}), 400
+    if not isinstance(rules, str) or len(rules) > 500:
+        return jsonify({'Code': 1, 'Message': '活动规则最多 500 个字符', 'Data': None}), 400
+    value = {'Enabled': enabled, 'CostPoints': cost, 'DailyLimit': limit, 'RulesText': rules.strip()}
+    try:
+        if enabled:
+            prizes = _enabled_prizes()
+            if not 2 <= len(prizes) <= 8:
+                raise ValueError('开启活动前须配置 2 至 8 个启用奖品')
+            if not any(prize.weight > 0 for prize in prizes):
+                raise ValueError('开启活动前至少需要一个权重大于 0 的奖品')
+        now = datetime.utcnow()
+        row = _config_row()
+        if row:
+            row.config_value = value
+            row.updated_at = now
+        else:
+            db.session.add(Config(config_key=CONFIG_KEY, config_value=value, created_at=now, updated_at=now))
+        audit('point-lottery:config', CONFIG_KEY, value)
+        db.session.commit()
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({'Code': 1, 'Message': str(error), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': '保存成功', 'Data': value})
+
+
+@point_lottery_bp.get('/prizes')
+@login_required('point-lottery')
+def list_prizes():
+    now = _now()
+    prizes = PointLotteryPrize.query.filter(PointLotteryPrize.deleted_at.is_(None)).order_by(
+        PointLotteryPrize.sort.asc(), PointLotteryPrize.id.asc(),
+    ).all()
+    weighted = []
+    total = 0
+    for prize in prizes:
+        if prize.status != 1 or prize.weight <= 0:
+            continue
+        if prize.stock >= 0 and prize.issued_count >= prize.stock:
+            continue
+        if prize.prize_type == 'coupon':
+            promotion = _active_promotion(prize.coupon_promotion_id, now)
+            if not promotion or _promotion_available(promotion, now) <= 0:
+                continue
+        weighted.append(prize)
+        total += prize.weight
+    probabilities = {prize.id: prize.weight * 100 / total for prize in weighted} if total else {}
+    items = [_prize_view(prize, now, probabilities) for prize in prizes]
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': {'Items': items}})
+
+
+@point_lottery_bp.get('/coupon-promotions')
+@login_required('point-lottery')
+def list_coupon_promotions():
+    now = _now()
+    promotions = CouponPromotion.query.filter(
+        CouponPromotion.deleted_at.is_(None),
+        CouponPromotion.id != REFERRAL_COUPON_PROMOTION_ID,
+        CouponPromotion.start_date <= now,
+        CouponPromotion.end_date > now,
+    ).order_by(CouponPromotion.end_date.asc(), CouponPromotion.id.asc()).all()
+    items = [{
+        'Id': item.id,
+        'Title': item.title,
+        'ActivityName': item.activity_name,
+        'Available': _promotion_available(item, now),
+        'StartDate': _format_time(item.start_date),
+        'EndDate': _format_time(item.end_date),
+    } for item in promotions]
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': {'Items': items}})
+
+
+@point_lottery_bp.post('/prizes')
+@login_required('point-lottery')
+def create_prize():
+    body = request.get_json(silent=True) or {}
+    try:
+        values = _validate_prize(body)
+        now = datetime.utcnow()
+        prize = PointLotteryPrize(**values, created_at=now, updated_at=now, status=1)
+        db.session.add(prize)
+        db.session.flush()
+        _validate_enabled_prizes()
+        audit('point-lottery:prize', str(prize.id), values)
+        db.session.commit()
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({'Code': 1, 'Message': str(error), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': '创建成功', 'Data': {'Id': prize.id}})
+
+
+@point_lottery_bp.put('/prizes/<int:prize_id>')
+@login_required('point-lottery')
+def update_prize(prize_id):
+    prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
+    body = request.get_json(silent=True) or {}
+    try:
+        values = _validate_prize(body)
+        for key, value in values.items():
+            setattr(prize, key, value)
+        prize.updated_at = datetime.utcnow()
+        db.session.flush()
+        _validate_enabled_prizes()
+        audit('point-lottery:prize', str(prize.id), values)
+        db.session.commit()
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({'Code': 1, 'Message': str(error), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': '保存成功', 'Data': {'Id': prize.id}})
+
+
+@point_lottery_bp.patch('/prizes/<int:prize_id>/status')
+@login_required('point-lottery')
+def update_prize_status(prize_id):
+    body = request.get_json(silent=True) or {}
+    status = body.get('Status')
+    if not _is_int(status) or status not in (0, 1):
+        return jsonify({'Code': 1, 'Message': '状态无效', 'Data': None}), 400
+    prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
+    prize.status = status
+    prize.updated_at = datetime.utcnow()
+    try:
+        _validate_enabled_prizes()
+        audit('point-lottery:prize-status', str(prize.id), {'Status': status})
+        db.session.commit()
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({'Code': 1, 'Message': str(error), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': '保存成功', 'Data': {'Id': prize.id, 'Status': prize.status}})
+
+
+@point_lottery_bp.delete('/prizes/<int:prize_id>')
+@login_required('point-lottery')
+def delete_prize(prize_id):
+    prize = PointLotteryPrize.query.filter_by(id=prize_id).with_for_update().first_or_404()
+    prize.deleted_at = datetime.utcnow()
+    prize.updated_at = datetime.utcnow()
+    try:
+        _validate_enabled_prizes()
+        audit('point-lottery:prize-delete', str(prize.id))
+        db.session.commit()
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({'Code': 1, 'Message': str(error), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': '删除成功', 'Data': {'Id': prize.id}})
+
+
+@point_lottery_bp.get('/records')
+@login_required('point-lottery')
+def list_records():
+    try:
+        page_no = int(request.args.get('PageNo', 1))
+        page_size = int(request.args.get('PageSize', 20))
+    except (TypeError, ValueError):
+        return jsonify({'Code': 1, 'Message': '分页参数无效', 'Data': None}), 400
+    if page_no < 1 or page_size < 1 or page_size > 100:
+        return jsonify({'Code': 1, 'Message': '分页参数无效', 'Data': None}), 400
+    query = PointLotteryDraw.query
+    nickname = request.args.get('NickName', '').strip()
+    prize_type = request.args.get('PrizeType', '').strip()
+    if nickname:
+        query = query.filter(PointLotteryDraw.nick_name.like(f'%{nickname}%'))
+    if prize_type in ('coupon', 'none'):
+        query = query.filter(PointLotteryDraw.prize_type == prize_type)
+    elif prize_type:
+        return jsonify({'Code': 1, 'Message': '奖品类型无效', 'Data': None}), 400
+    total = query.count()
+    rows = query.order_by(PointLotteryDraw.created_at.desc(), PointLotteryDraw.id.desc()).offset(
+        (page_no - 1) * page_size,
+    ).limit(page_size).all()
+    items = [{
+        'Id': row.id,
+        'CreatedAt': _format_time(row.created_at),
+        'NickName': row.nick_name or '玩家',
+        'Avatar': row.avatar,
+        'PrizeName': row.prize_name,
+        'PrizeType': row.prize_type,
+        'CostPoints': row.cost_points,
+        'CouponRecordId': row.coupon_record_id,
+    } for row in rows]
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': {'Items': items, 'Total': total}})
+
+
+def _format_time(value):
+    return value.strftime('%Y-%m-%d %H:%M:%S') if value else None

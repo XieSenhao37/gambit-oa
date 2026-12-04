@@ -1036,4 +1036,46 @@ declare namespace API {
     EarnPoints: number;
     MaxWithdrawPerTime: number;
   }
+
+  interface PointLotteryConfig {
+    Enabled: boolean;
+    CostPoints: number;
+    DailyLimit: number;
+    RulesText: string;
+  }
+
+  interface PointLotteryPrize {
+    Id: number;
+    Name: string;
+    Type: 'coupon' | 'none';
+    CouponPromotionId?: number | null;
+    CouponPromotionTitle?: string | null;
+    Weight: number;
+    Stock: number;
+    IssuedCount: number;
+    Sort: number;
+    Status: number;
+    Available: number;
+    Probability: number;
+  }
+
+  interface PointLotteryCouponPromotion {
+    Id: number;
+    Title: string;
+    ActivityName: string;
+    Available: number;
+    StartDate: string;
+    EndDate: string;
+  }
+
+  interface PointLotteryRecord {
+    Id: number;
+    CreatedAt: string;
+    NickName: string;
+    Avatar: string;
+    PrizeName: string;
+    PrizeType: 'coupon' | 'none';
+    CostPoints: number;
+    CouponRecordId?: number | null;
+  }
 }

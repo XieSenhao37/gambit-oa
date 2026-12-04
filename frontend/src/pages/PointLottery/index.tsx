@@ -1,0 +1,415 @@
+import {
+  createPointLotteryPrize,
+  deletePointLotteryPrize,
+  getPointLotteryConfig,
+  queryPointLotteryCouponPromotions,
+  queryPointLotteryPrizes,
+  queryPointLotteryRecords,
+  updatePointLotteryConfig,
+  updatePointLotteryPrize,
+  updatePointLotteryPrizeStatus,
+} from '@/services/point';
+import { PageContainer } from '@ant-design/pro-components';
+import {
+  Button,
+  Card,
+  Form,
+  Input,
+  InputNumber,
+  message,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+} from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { useCallback, useEffect, useState } from 'react';
+
+type PrizeForm = {
+  Name: string;
+  Type: 'coupon' | 'none';
+  CouponPromotionId?: number;
+  Weight: number;
+  Stock: number;
+  Sort: number;
+};
+
+const defaultConfig: API.PointLotteryConfig = {
+  Enabled: false,
+  CostPoints: 1,
+  DailyLimit: 0,
+  RulesText: '',
+};
+
+const PointLotteryPage: React.FC = () => {
+  const [configForm] = Form.useForm<API.PointLotteryConfig>();
+  const [prizeForm] = Form.useForm<PrizeForm>();
+  const prizeType = Form.useWatch('Type', prizeForm);
+  const [config, setConfig] = useState(defaultConfig);
+  const [prizes, setPrizes] = useState<API.PointLotteryPrize[]>([]);
+  const [promotions, setPromotions] = useState<API.PointLotteryCouponPromotion[]>([]);
+  const [records, setRecords] = useState<API.PointLotteryRecord[]>([]);
+  const [recordsTotal, setRecordsTotal] = useState(0);
+  const [recordsPage, setRecordsPage] = useState(1);
+  const [recordFilter, setRecordFilter] = useState<{ NickName?: string; PrizeType?: 'coupon' | 'none' }>({});
+  const [editing, setEditing] = useState<API.PointLotteryPrize | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [savingPrize, setSavingPrize] = useState(false);
+  const [statusLoadingId, setStatusLoadingId] = useState<number>();
+
+  const loadConfig = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await getPointLotteryConfig();
+      if (response.Code === 0 && response.Data) {
+        setConfig(response.Data);
+        configForm.setFieldsValue(response.Data);
+      } else {
+        message.error(response.Message || '读取抽奖配置失败');
+      }
+    } catch {
+      message.error('读取抽奖配置失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [configForm]);
+
+  const loadPrizes = useCallback(async () => {
+    try {
+      const response = await queryPointLotteryPrizes();
+      if (response.Code === 0) setPrizes(response.Data?.Items || []);
+      else message.error(response.Message || '读取奖品失败');
+    } catch {
+      message.error('读取奖品失败');
+    }
+  }, []);
+
+  const loadPromotions = useCallback(async () => {
+    try {
+      const response = await queryPointLotteryCouponPromotions();
+      if (response.Code === 0) setPromotions(response.Data?.Items || []);
+      else message.error(response.Message || '读取优惠券活动失败');
+    } catch {
+      message.error('读取优惠券活动失败');
+    }
+  }, []);
+
+  const loadRecords = useCallback(async (
+    page: number,
+    filters: { NickName?: string; PrizeType?: 'coupon' | 'none' },
+  ) => {
+    try {
+      const response = await queryPointLotteryRecords({
+        PageNo: page,
+        PageSize: 20,
+        ...filters,
+      });
+      if (response.Code === 0) {
+        setRecords(response.Data?.Items || []);
+        setRecordsTotal(response.Data?.Total || 0);
+        setRecordsPage(page);
+      } else {
+        message.error(response.Message || '读取抽奖记录失败');
+      }
+    } catch {
+      message.error('读取抽奖记录失败');
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.all([loadConfig(), loadPrizes(), loadPromotions(), loadRecords(1, {})]);
+  }, [loadConfig, loadPrizes, loadPromotions, loadRecords]);
+
+  const saveConfig = async () => {
+    const values = await configForm.validateFields();
+    setSavingConfig(true);
+    try {
+      const response = await updatePointLotteryConfig(values);
+      if (response.Code === 0) {
+        setConfig(values);
+        message.success('抽奖配置已保存');
+      } else {
+        message.error(response.Message || '保存失败');
+      }
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    prizeForm.resetFields();
+    prizeForm.setFieldsValue({ Type: 'none', Weight: 0, Stock: -1, Sort: 0 });
+    setModalOpen(true);
+  };
+
+  const openEdit = (prize: API.PointLotteryPrize) => {
+    setEditing(prize);
+    prizeForm.setFieldsValue({
+      Name: prize.Name,
+      Type: prize.Type,
+      CouponPromotionId: prize.CouponPromotionId ?? undefined,
+      Weight: prize.Weight,
+      Stock: prize.Stock,
+      Sort: prize.Sort,
+    });
+    setModalOpen(true);
+  };
+
+  const savePrize = async () => {
+    const values = await prizeForm.validateFields();
+    setSavingPrize(true);
+    try {
+      const response = editing
+        ? await updatePointLotteryPrize(editing.Id, values)
+        : await createPointLotteryPrize(values);
+      if (response.Code === 0) {
+        message.success(editing ? '奖品已保存' : '奖品已添加');
+        setModalOpen(false);
+        await loadPrizes();
+      } else {
+        message.error(response.Message || '保存失败');
+      }
+    } finally {
+      setSavingPrize(false);
+    }
+  };
+
+  const changeStatus = async (prize: API.PointLotteryPrize, enabled: boolean) => {
+    setStatusLoadingId(prize.Id);
+    try {
+      const response = await updatePointLotteryPrizeStatus(prize.Id, enabled ? 1 : 0);
+      if (response.Code === 0) {
+        message.success(enabled ? '奖品已启用' : '奖品已停用');
+        await loadPrizes();
+      } else {
+        message.error(response.Message || '状态更新失败');
+      }
+    } finally {
+      setStatusLoadingId(undefined);
+    }
+  };
+
+  const removePrize = async (prize: API.PointLotteryPrize) => {
+    const response = await deletePointLotteryPrize(prize.Id);
+    if (response.Code === 0) {
+      message.success('奖品已删除');
+      await loadPrizes();
+    } else {
+      message.error(response.Message || '删除失败');
+    }
+  };
+
+  const prizeColumns: ColumnsType<API.PointLotteryPrize> = [
+    { title: '奖品名称', dataIndex: 'Name', width: 160 },
+    {
+      title: '奖品类型',
+      dataIndex: 'Type',
+      width: 110,
+      render: (value: API.PointLotteryPrize['Type']) => value === 'coupon' ? '优惠券' : '谢谢参与',
+    },
+    { title: '优惠券活动', dataIndex: 'CouponPromotionTitle', render: (value) => value || '—' },
+    { title: '权重', dataIndex: 'Weight', width: 90 },
+    {
+      title: '中奖概率',
+      dataIndex: 'Probability',
+      width: 110,
+      render: (value: number) => `${value.toFixed(2)}%`,
+    },
+    {
+      title: '已发 / 库存',
+      width: 130,
+      render: (_, row) => `${row.IssuedCount} / ${row.Stock === -1 ? '不限' : row.Stock}`,
+    },
+    {
+      title: '可用券数',
+      dataIndex: 'Available',
+      width: 100,
+      render: (value: number, row) => row.Type === 'coupon' ? (value < 0 ? '不限' : value) : '—',
+    },
+    {
+      title: '状态',
+      dataIndex: 'Status',
+      width: 100,
+      render: (value: number, row) => (
+        <Switch
+          checked={value === 1}
+          loading={statusLoadingId === row.Id}
+          checkedChildren="启用"
+          unCheckedChildren="停用"
+          onChange={(enabled) => void changeStatus(row, enabled)}
+        />
+      ),
+    },
+    {
+      title: '操作',
+      width: 130,
+      render: (_, row) => (
+        <Space>
+          <Button type="link" onClick={() => openEdit(row)}>编辑</Button>
+          <Popconfirm title="确认删除这个奖品？" onConfirm={() => void removePrize(row)}>
+            <Button type="link" danger>删除</Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  const recordColumns: ColumnsType<API.PointLotteryRecord> = [
+    { title: '时间', dataIndex: 'CreatedAt', width: 180 },
+    { title: '玩家昵称', dataIndex: 'NickName', width: 160 },
+    { title: '奖品', dataIndex: 'PrizeName' },
+    {
+      title: '奖品类型',
+      dataIndex: 'PrizeType',
+      width: 110,
+      render: (value: API.PointLotteryRecord['PrizeType']) => value === 'coupon'
+        ? <Tag color="blue">优惠券</Tag>
+        : <Tag>谢谢参与</Tag>,
+    },
+    { title: '消耗积分', dataIndex: 'CostPoints', width: 110 },
+    { title: '券记录 ID', dataIndex: 'CouponRecordId', width: 110, render: (value) => value || '—' },
+  ];
+
+  const configTab = (
+    <Card loading={loading}>
+      <Form form={configForm} layout="vertical" initialValues={defaultConfig} style={{ maxWidth: 720 }}>
+        <Form.Item label="活动状态" name="Enabled" valuePropName="checked" tooltip="关闭后小程序不自动弹出，入口显示暂未开放">
+          <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+        </Form.Item>
+        <Form.Item
+          label="每次消耗积分"
+          name="CostPoints"
+          rules={[{ required: true, message: '请输入每次消耗积分' }, { type: 'number', min: 1, message: '消耗积分至少为 1' }]}
+        >
+          <InputNumber min={1} precision={0} addonAfter="积分" style={{ width: 240 }} />
+        </Form.Item>
+        <Form.Item label="每人每日上限" name="DailyLimit" tooltip="0 表示不限次数" rules={[{ required: true, type: 'number', min: 0 }]}>
+          <InputNumber min={0} precision={0} addonAfter="次 / 日" style={{ width: 240 }} />
+        </Form.Item>
+        <Form.Item label="活动规则" name="RulesText" rules={[{ max: 500, message: '最多 500 个字符' }]}>
+          <Input.TextArea rows={5} maxLength={500} showCount placeholder="填写玩家可见的抽奖规则" />
+        </Form.Item>
+        <Space>
+          <Button type="primary" loading={savingConfig} onClick={() => void saveConfig()}>保存配置</Button>
+          <Button onClick={() => void loadConfig()}>重新加载</Button>
+          <Tag color={config.Enabled ? 'green' : 'default'}>{config.Enabled ? '活动已开启' : '活动已关闭'}</Tag>
+        </Space>
+      </Form>
+    </Card>
+  );
+
+  const prizesTab = (
+    <Card
+      title="抽奖奖品"
+      extra={<Button type="primary" onClick={openCreate}>新增奖品</Button>}
+    >
+      <p>中奖概率按当前启用且有库存的奖品权重计算；库存为 -1 表示不限。</p>
+      <Table<API.PointLotteryPrize>
+        rowKey="Id"
+        size="middle"
+        columns={prizeColumns}
+        dataSource={prizes}
+        pagination={false}
+      />
+    </Card>
+  );
+
+  const recordsTab = (
+    <Card title="抽奖记录">
+      <Form
+        layout="inline"
+        onFinish={(values: { NickName?: string; PrizeType?: 'coupon' | 'none' }) => {
+          const filters = { NickName: values.NickName?.trim() || undefined, PrizeType: values.PrizeType };
+          setRecordFilter(filters);
+          void loadRecords(1, filters);
+        }}
+      >
+        <Form.Item name="NickName"><Input allowClear placeholder="按昵称搜索" /></Form.Item>
+        <Form.Item name="PrizeType">
+          <Select
+            allowClear
+            placeholder="全部奖品类型"
+            style={{ width: 160 }}
+            options={[{ value: 'coupon', label: '优惠券' }, { value: 'none', label: '谢谢参与' }]}
+          />
+        </Form.Item>
+        <Form.Item><Button htmlType="submit" type="primary">查询</Button></Form.Item>
+      </Form>
+      <Table<API.PointLotteryRecord>
+        rowKey="Id"
+        style={{ marginTop: 16 }}
+        columns={recordColumns}
+        dataSource={records}
+        pagination={{
+          current: recordsPage,
+          pageSize: 20,
+          total: recordsTotal,
+          onChange: (page) => void loadRecords(page, recordFilter),
+        }}
+      />
+    </Card>
+  );
+
+  return (
+    <PageContainer title="积分抽奖">
+      <Tabs
+        items={[
+          { key: 'config', label: '活动配置', children: configTab },
+          { key: 'prizes', label: '奖品管理', children: prizesTab },
+          { key: 'records', label: '抽奖记录', children: recordsTab },
+        ]}
+      />
+      <Modal
+        title={editing ? '编辑奖品' : '新增奖品'}
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => void savePrize()}
+        confirmLoading={savingPrize}
+        destroyOnClose
+      >
+        <Form form={prizeForm} layout="vertical" preserve={false}>
+          <Form.Item label="奖品名称" name="Name" rules={[{ required: true, whitespace: true }, { max: 30 }]}>
+            <Input maxLength={30} showCount />
+          </Form.Item>
+          <Form.Item label="奖品类型" name="Type" rules={[{ required: true }]}>
+            <Select options={[{ value: 'coupon', label: '优惠券' }, { value: 'none', label: '谢谢参与' }]} />
+          </Form.Item>
+          {prizeType === 'coupon' && (
+            <Form.Item
+              label="优惠券活动"
+              name="CouponPromotionId"
+              rules={[{ required: true, message: '请选择优惠券活动' }]}
+            >
+              <Select
+                showSearch
+                optionFilterProp="label"
+                options={promotions.map((promotion) => ({
+                  value: promotion.Id,
+                  label: `${promotion.Title}（${promotion.ActivityName}，可用 ${promotion.Available} 张）`,
+                }))}
+              />
+            </Form.Item>
+          )}
+          <Form.Item label="权重" name="Weight" rules={[{ required: true, type: 'number', min: 0, max: 1_000_000 }]}>
+            <InputNumber min={0} max={1_000_000} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item label="库存" name="Stock" tooltip="-1 表示不限" rules={[{ required: true, type: 'number', min: -1 }]}>
+            <InputNumber min={-1} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item label="排序" name="Sort" rules={[{ required: true, type: 'number' }]}>
+            <InputNumber precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </PageContainer>
+  );
+};
+
+export default PointLotteryPage;

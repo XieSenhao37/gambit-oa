@@ -194,6 +194,17 @@
     }
   },
   {
+    "id": "point-lottery",
+    "path": "/point-lottery",
+    "name": "积分抽奖",
+    "component": "./PointLottery",
+    "scope": "global",
+    "group": {
+      "id": "member-center",
+      "name": "会员与积分"
+    }
+  },
+  {
     "id": "point-categories",
     "path": "/point-categories",
     "name": "积分分类",
