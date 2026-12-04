@@ -26,9 +26,18 @@ import {
   Table,
   Tabs,
   Tag,
+  Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useState } from 'react';
+
+const { Text } = Typography;
+const COUPON_SCENE_LABELS: Record<number, string> = { 0: '桌游', 1: '饮品' };
+
+const formatScenes = (scenes?: number[]) => {
+  if (!scenes?.length) return '';
+  return scenes.map((scene) => COUPON_SCENE_LABELS[scene] || `场景${scene}`).join('/');
+};
 
 type PrizeForm = {
   Name: string;
@@ -249,7 +258,37 @@ const PointLotteryPage: React.FC = () => {
       width: 110,
       render: (value: API.PointLotteryPrize['Type']) => value === 'coupon' ? '优惠券' : '谢谢参与',
     },
-    { title: '优惠券活动', dataIndex: 'CouponPromotionTitle', render: (value) => value || '—' },
+    {
+      title: '关联优惠券',
+      dataIndex: 'CouponPromotionTitle',
+      width: 300,
+      render: (_, row) => {
+        if (row.Type !== 'coupon') return '—';
+        const sceneText = formatScenes(row.CouponApplicableScenes);
+        const primaryTitle = row.CouponActivityName || row.CouponPromotionTitle || `券 #${row.CouponPromotionId}`;
+        const subParts = [
+          row.CouponPromotionTitle && row.CouponPromotionTitle !== primaryTitle ? row.CouponPromotionTitle : '',
+          row.CouponThreshold || '',
+          sceneText,
+          row.CouponPromotionId ? `#${row.CouponPromotionId}` : '',
+        ].filter(Boolean);
+        return (
+          <div>
+            <Space size={6} wrap>
+              <Text strong>{primaryTitle}</Text>
+              {row.CouponBenefit && <Tag color="blue">{row.CouponBenefit}</Tag>}
+            </Space>
+            {subParts.length > 0 && (
+              <div>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {subParts.join(' · ')}
+                </Text>
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
     {
       title: '星标奖品',
       dataIndex: 'IsStarred',
@@ -456,17 +495,32 @@ const PointLotteryPage: React.FC = () => {
           {prizeType === 'coupon' && (
             <>
               <Form.Item
-                label="优惠券活动"
+                label="关联优惠券"
                 name="CouponPromotionId"
                 rules={[{ required: true, message: '请选择优惠券活动' }]}
               >
                 <Select
                   showSearch
                   optionFilterProp="label"
-                  options={promotions.map((promotion) => ({
-                    value: promotion.Id,
-                    label: `${promotion.Title}（${promotion.ActivityName}，可用 ${promotion.Available} 张）`,
-                  }))}
+                  onChange={(promotionId: number) => {
+                    const currentName = prizeForm.getFieldValue('Name');
+                    if (!currentName || !String(currentName).trim()) {
+                      const picked = promotions.find((item) => item.Id === promotionId);
+                      if (picked?.ActivityName) {
+                        prizeForm.setFieldValue('Name', picked.ActivityName.slice(0, 30));
+                      }
+                    }
+                  }}
+                  options={promotions.map((promotion) => {
+                    const sceneText = formatScenes(promotion.ApplicableScenes);
+                    const meta = [promotion.Threshold, promotion.Title, sceneText, `可用 ${promotion.Available} 张`]
+                      .filter(Boolean)
+                      .join('｜');
+                    return {
+                      value: promotion.Id,
+                      label: `[#${promotion.Id}] ${promotion.ActivityName} · ${promotion.Benefit}（${meta}）`,
+                    };
+                  })}
                 />
               </Form.Item>
               <Form.Item

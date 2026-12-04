@@ -183,6 +183,9 @@ class PointLotteryTest(unittest.TestCase):
         self.assertEqual(coupon['Available'], 5)
         self.assertEqual(coupon['Probability'], 75)
         self.assertTrue(coupon['IsStarred'])
+        self.assertEqual(coupon['CouponActivityName'], '抽奖券活动')
+        self.assertEqual(coupon['CouponBenefit'], '减 ¥1')
+        self.assertEqual(coupon['CouponThreshold'], '无门槛')
         self.assertEqual(none['Probability'], 25)
         self.assertFalse(none['IsStarred'])
 
@@ -201,6 +204,8 @@ class PointLotteryTest(unittest.TestCase):
         db.session.commit()
         promotion = self.call('get', '/coupon-promotions').json['Data']['Items'][0]
         self.assertEqual(promotion['Available'], 7)
+        self.assertEqual(promotion['Benefit'], '减 ¥1')
+        self.assertEqual(promotion['Threshold'], '无门槛')
 
         response = self.call('patch', f'/prizes/{none_id}/status', {'Status': 0})
         self.assertEqual(response.status_code, 400)

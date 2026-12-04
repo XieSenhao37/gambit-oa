@@ -1050,6 +1050,13 @@ declare namespace API {
     Type: 'coupon' | 'none';
     CouponPromotionId?: number | null;
     CouponPromotionTitle?: string | null;
+    CouponActivityName?: string | null;
+    CouponType?: number | null;
+    CouponAmount?: number | null;
+    CouponMinimumAmount?: number | null;
+    CouponApplicableScenes?: number[];
+    CouponBenefit?: string | null;
+    CouponThreshold?: string | null;
     Weight: number;
     Stock: number;
     IssuedCount: number;
@@ -1064,6 +1071,12 @@ declare namespace API {
     Id: number;
     Title: string;
     ActivityName: string;
+    CouponType: number;
+    Amount: number;
+    MinimumAmount: number;
+    ApplicableScenes?: number[];
+    Benefit: string;
+    Threshold: string;
     Available: number;
     StartDate: string;
     EndDate: string;

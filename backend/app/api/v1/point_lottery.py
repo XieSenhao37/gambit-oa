@@ -121,15 +121,50 @@ def _validate_prize(body):
     }
 
 
+def _format_yuan(cents):
+    text = f'{cents / 100:.2f}'.rstrip('0').rstrip('.')
+    return f'¥{text}'
+
+
+def _coupon_benefit(promotion):
+    coupon_type = promotion.coupon_type
+    amount = promotion.amount or 0
+    if coupon_type == 0:
+        return f'减 {amount} 小时'
+    if coupon_type == 1:
+        return f'减 {_format_yuan(amount)}'
+    if coupon_type == 2:
+        discount = f'{amount / 10:.1f}'.rstrip('0').rstrip('.')
+        return f'{discount} 折'
+    if coupon_type == 3:
+        return '免单'
+    return '优惠券'
+
+
+def _coupon_threshold(promotion):
+    minimum = promotion.minimum_amount or 0
+    if minimum <= 0:
+        return '无门槛'
+    if promotion.coupon_type == 0:
+        return f'满 {minimum} 小时可用'
+    return f'满 {_format_yuan(minimum)} 可用'
+
+
 def _prize_view(prize, now, probabilities):
-    promotion = db.session.get(CouponPromotion, prize.coupon_promotion_id) if prize.coupon_promotion_id else None
+    raw_promotion = db.session.get(CouponPromotion, prize.coupon_promotion_id) if prize.coupon_promotion_id else None
     available = max(0, prize.stock - prize.issued_count) if prize.stock >= 0 else -1
-    promotion_title = None
+    promotion_title = raw_promotion.title if raw_promotion else None
+    activity_name = raw_promotion.activity_name if raw_promotion else None
+    coupon_type = raw_promotion.coupon_type if raw_promotion else None
+    coupon_amount = raw_promotion.amount if raw_promotion else None
+    coupon_minimum = raw_promotion.minimum_amount if raw_promotion else None
+    coupon_scenes = list(raw_promotion.applicable_scenes or []) if raw_promotion else []
+    coupon_benefit = _coupon_benefit(raw_promotion) if raw_promotion else None
+    coupon_threshold = _coupon_threshold(raw_promotion) if raw_promotion else None
     if prize.prize_type == 'coupon':
-        promotion = _active_promotion(prize.coupon_promotion_id, now)
-        if promotion:
-            available = min(available, _promotion_available(promotion, now)) if available >= 0 else _promotion_available(promotion, now)
-            promotion_title = promotion.title
+        active_promotion = _active_promotion(prize.coupon_promotion_id, now)
+        if active_promotion:
+            available = min(available, _promotion_available(active_promotion, now)) if available >= 0 else _promotion_available(active_promotion, now)
         else:
             available = 0
     return {
@@ -138,6 +173,13 @@ def _prize_view(prize, now, probabilities):
         'Type': prize.prize_type,
         'CouponPromotionId': prize.coupon_promotion_id,
         'CouponPromotionTitle': promotion_title,
+        'CouponActivityName': activity_name,
+        'CouponType': coupon_type,
+        'CouponAmount': coupon_amount,
+        'CouponMinimumAmount': coupon_minimum,
+        'CouponApplicableScenes': coupon_scenes,
+        'CouponBenefit': coupon_benefit,
+        'CouponThreshold': coupon_threshold,
         'Weight': prize.weight,
         'Stock': prize.stock,
         'IssuedCount': prize.issued_count,
@@ -231,6 +273,12 @@ def list_coupon_promotions():
         'Id': item.id,
         'Title': item.title,
         'ActivityName': item.activity_name,
+        'CouponType': item.coupon_type,
+        'Amount': item.amount,
+        'MinimumAmount': item.minimum_amount,
+        'ApplicableScenes': list(item.applicable_scenes or []),
+        'Benefit': _coupon_benefit(item),
+        'Threshold': _coupon_threshold(item),
         'Available': _promotion_available(item, now),
         'StartDate': _format_time(item.start_date),
         'EndDate': _format_time(item.end_date),
