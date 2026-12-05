@@ -5,11 +5,13 @@ import {
   queryPointLotteryCouponPromotions,
   queryPointLotteryPrizes,
   queryPointLotteryRecords,
+  reorderPointLotteryPrizes,
   updatePointLotteryConfig,
   updatePointLotteryPrize,
   updatePointLotteryPrizeStar,
   updatePointLotteryPrizeStatus,
 } from '@/services/point';
+import { HolderOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import {
   Button,
@@ -74,6 +76,9 @@ const PointLotteryPage: React.FC = () => {
   const [savingPrize, setSavingPrize] = useState(false);
   const [statusLoadingId, setStatusLoadingId] = useState<number>();
   const [starLoadingId, setStarLoadingId] = useState<number>();
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [dragOverId, setDragOverId] = useState<number | null>(null);
+  const [reordering, setReordering] = useState(false);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -157,7 +162,8 @@ const PointLotteryPage: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     prizeForm.resetFields();
-    prizeForm.setFieldsValue({ Type: 'none', Weight: 0, Stock: -1, Sort: 0, IsStarred: false });
+    const maxSort = prizes.reduce((max, item) => Math.max(max, item.Sort || 0), 0);
+    prizeForm.setFieldsValue({ Type: 'none', Weight: 0, Stock: -1, Sort: maxSort + 1, IsStarred: false });
     setModalOpen(true);
   };
 
@@ -238,9 +244,49 @@ const PointLotteryPage: React.FC = () => {
     }
   };
 
+  const commitReorder = async (sourceId: number, targetId: number) => {
+    if (reordering || sourceId === targetId) return;
+    const fromIndex = prizes.findIndex((item) => item.Id === sourceId);
+    const toIndex = prizes.findIndex((item) => item.Id === targetId);
+    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
+
+    const previousPrizes = prizes;
+    const nextPrizes = [...prizes];
+    const [moved] = nextPrizes.splice(fromIndex, 1);
+    nextPrizes.splice(toIndex, 0, moved);
+    const optimisticPrizes = nextPrizes.map((item, idx) => ({ ...item, Sort: idx + 1 }));
+
+    setPrizes(optimisticPrizes);
+    setReordering(true);
+    try {
+      const response = await reorderPointLotteryPrizes(optimisticPrizes.map((item) => item.Id));
+      if (response.Code === 0) {
+        message.success('排序已保存');
+      } else {
+        setPrizes(previousPrizes);
+        message.error(response.Message || '排序保存失败');
+      }
+    } catch {
+      setPrizes(previousPrizes);
+      message.error('排序保存失败');
+    } finally {
+      setReordering(false);
+    }
+  };
+
   const enabledPrizeCount = prizes.filter((item) => item.Status === 1).length;
 
   const prizeColumns: ColumnsType<API.PointLotteryPrize> = [
+    {
+      title: '排序',
+      width: 72,
+      render: (_, __, index) => (
+        <Space size={6} style={{ color: '#8c8c8c', userSelect: 'none' }}>
+          <HolderOutlined style={{ cursor: reordering ? 'not-allowed' : 'grab' }} />
+          <span>{index + 1}</span>
+        </Space>
+      ),
+    },
     {
       title: '奖品名称',
       dataIndex: 'Name',
@@ -421,6 +467,55 @@ const PointLotteryPage: React.FC = () => {
         columns={prizeColumns}
         dataSource={prizes}
         pagination={false}
+        onRow={(record) => {
+          const fromIndex = draggingId !== null ? prizes.findIndex((item) => item.Id === draggingId) : -1;
+          const toIndex = prizes.findIndex((item) => item.Id === record.Id);
+          const isDropTarget = dragOverId === record.Id && draggingId !== null && draggingId !== record.Id;
+          const movingUp = fromIndex > toIndex;
+          return {
+            draggable: !reordering,
+            style: {
+              cursor: reordering ? 'wait' : 'grab',
+              opacity: draggingId === record.Id ? 0.45 : 1,
+              backgroundColor: isDropTarget ? '#f0f7ff' : undefined,
+              boxShadow: isDropTarget
+                ? (movingUp ? 'inset 0 2px 0 0 #1677ff' : 'inset 0 -2px 0 0 #1677ff')
+                : undefined,
+              transition: 'background-color 0.15s ease',
+            },
+            onDragStart: (event) => {
+              const target = event.target as HTMLElement | null;
+              if (reordering || target?.closest('button, input, a, .ant-switch, .ant-popover')) {
+                event.preventDefault();
+                return;
+              }
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('text/plain', String(record.Id));
+              setDraggingId(record.Id);
+            },
+            onDragOver: (event) => {
+              if (reordering || draggingId === null) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (dragOverId !== record.Id) {
+                setDragOverId(record.Id);
+              }
+            },
+            onDrop: (event) => {
+              event.preventDefault();
+              const sourceId = draggingId ?? Number(event.dataTransfer.getData('text/plain'));
+              setDraggingId(null);
+              setDragOverId(null);
+              if (Number.isInteger(sourceId) && sourceId > 0) {
+                void commitReorder(sourceId, record.Id);
+              }
+            },
+            onDragEnd: () => {
+              setDraggingId(null);
+              setDragOverId(null);
+            },
+          };
+        }}
       />
     </Card>
   );

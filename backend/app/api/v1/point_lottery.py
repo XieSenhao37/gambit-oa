@@ -382,6 +382,35 @@ def delete_prize(prize_id):
     return jsonify({'Code': 0, 'Message': '删除成功', 'Data': {'Id': prize.id}})
 
 
+@point_lottery_bp.put('/prizes/reorder')
+@login_required('point-lottery')
+def reorder_prizes():
+    body = request.get_json(silent=True) or {}
+    ids = body.get('Ids')
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(_is_int(item) and item > 0 for item in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        return jsonify({'Code': 1, 'Message': '排序参数无效', 'Data': None}), 400
+    prizes = PointLotteryPrize.query.filter(
+        PointLotteryPrize.deleted_at.is_(None),
+    ).with_for_update().all()
+    prize_map = {prize.id: prize for prize in prizes}
+    if set(ids) != set(prize_map.keys()):
+        db.session.rollback()
+        return jsonify({'Code': 1, 'Message': '奖品列表已变更，请刷新后重试', 'Data': None}), 400
+    now = datetime.utcnow()
+    for index, prize_id in enumerate(ids, start=1):
+        prize = prize_map[prize_id]
+        prize.sort = index
+        prize.updated_at = now
+    audit('point-lottery:prize-reorder', 'prizes', {'Ids': ids})
+    db.session.commit()
+    return jsonify({'Code': 0, 'Message': '排序已保存', 'Data': {'Ids': ids}})
+
+
 @point_lottery_bp.get('/records')
 @login_required('point-lottery')
 def list_records():

@@ -275,3 +275,25 @@ class PointLotteryTest(unittest.TestCase):
             {'Enabled': False, 'CostPoints': 1, 'DailyLimit': 0, 'RulesText': '规' * 501},
         ):
             self.assertEqual(self.call('put', '/config', payload).status_code, 400)
+
+    def test_reorder_prizes(self):
+        first = self.call('post', '/prizes', {'Name': '奖项A', 'Type': 'none', 'Weight': 1, 'Stock': -1, 'Sort': 10})
+        second = self.call('post', '/prizes', {'Name': '奖项B', 'Type': 'none', 'Weight': 1, 'Stock': -1, 'Sort': 20})
+        third = self.call('post', '/prizes', {'Name': '奖项C', 'Type': 'none', 'Weight': 1, 'Stock': -1, 'Sort': 30})
+        ids = [first.json['Data']['Id'], second.json['Data']['Id'], third.json['Data']['Id']]
+
+        # Missing/duplicate/deleted/empty IDs are rejected without changing existing sort
+        for bad_ids in ([], [ids[0], ids[0], ids[1]], [ids[0], ids[1]], [ids[0], ids[1], ids[2], 9999]):
+            bad = self.call('put', '/prizes/reorder', {'Ids': bad_ids})
+            self.assertEqual(bad.status_code, 400, bad.json)
+
+        new_order = [ids[2], ids[0], ids[1]]
+        ok = self.call('put', '/prizes/reorder', {'Ids': new_order})
+        self.assertEqual(ok.status_code, 200, ok.json)
+        self.assertEqual(ok.json['Data']['Ids'], new_order)
+
+        listed = self.call('get', '/prizes')
+        self.assertEqual(listed.status_code, 200)
+        items = listed.json['Data']['Items']
+        self.assertEqual([item['Id'] for item in items], new_order)
+        self.assertEqual([item['Sort'] for item in items], [1, 2, 3])

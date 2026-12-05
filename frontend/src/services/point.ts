@@ -222,6 +222,13 @@ export async function deletePointLotteryPrize(id: number) {
   });
 }
 
+export async function reorderPointLotteryPrizes(ids: number[]) {
+  return request<API.Response<{ Ids: number[] }>>('/admin_api/point-lottery/v1/prizes/reorder', {
+    method: 'PUT',
+    data: { Ids: ids },
+  });
+}
+
 export async function queryPointLotteryRecords(params: {
   PageNo: number;
   PageSize: number;
