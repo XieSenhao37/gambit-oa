@@ -152,7 +152,7 @@ with app.app_context():
             "Apply": True,
         }, ensure_ascii=False))
     db.session.remove()
-CHECK'''.replace("APPLY_VALUE", str(False))
+CHECK'''
 
 
 def main():
