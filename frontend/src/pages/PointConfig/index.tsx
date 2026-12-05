@@ -99,7 +99,7 @@ const PointConfigPage: React.FC = () => {
                 ? `单次提取上限 ${preview.MaxWithdrawPerTime} 积分`
                 : '提取不限额'
             }`}
-            description="仅游玩、餐饮订单按实付金额计分，向下取整；充值与月卡购买不计分。"
+            description="仅游玩、餐饮订单按微信实付金额计分，向下取整；储值充值、余额消费与月卡购买均不计分。"
           />
           <Form
             form={form}
