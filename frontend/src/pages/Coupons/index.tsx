@@ -34,7 +34,7 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs, { Dayjs } from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
 
-const { Text } = Typography;
+const { Paragraph, Text } = Typography;
 const PAGE_SIZE = 20;
 const roles: Record<number, string> = {
   1: '全职',
@@ -86,7 +86,36 @@ function couponBenefit(coupon: CouponActivity) {
   if (type === 0) return `减 ${amount} 小时`;
   if (type === 1) return `减 ${currency(amount)}`;
   if (type === 2) return `${amount / 10} 折`;
-  return types[type] || '优惠券';
+  if (type === 3) return '免单';
+  return types[type] || '—';
+}
+
+function formatThreshold(coupon: CouponActivity) {
+  if (!coupon.MinimumAmount) return '无门槛';
+  return `满 ${
+    coupon.CouponType === 0
+      ? `${coupon.MinimumAmount} 小时`
+      : currency(coupon.MinimumAmount)
+  }`;
+}
+
+function formatScenes(applicableScenes: number[] | null) {
+  return (
+    (applicableScenes?.length ? applicableScenes : [0])
+      .map((scene) => scenes[scene])
+      .filter(Boolean)
+      .join(' / ') || '—'
+  );
+}
+
+function formatExpire(expire: number) {
+  if (!expire || expire <= 0) return '领取当天有效';
+  if (expire % DAY === 0) return `${expire / DAY} 天`;
+  if (expire < 3600) {
+    return expire % 60 === 0 ? `${expire / 60} 分钟` : `${expire} 秒`;
+  }
+  if (expire % 3600 === 0) return `${expire / 3600} 小时`;
+  return `${Number((expire / DAY).toFixed(2))} 天`;
 }
 
 function errorMessage(error: any, fallback: string) {
@@ -263,40 +292,54 @@ export default function Coupons() {
 
   const columns: ColumnsType<CouponActivity> = [
     {
-      title: '优惠券',
-      width: 200,
+      title: 'ID',
+      dataIndex: 'ID',
+      width: 72,
+    },
+    {
+      title: '活动名称',
+      dataIndex: 'ActivityName',
+      width: 160,
       render: (_, item) => (
-        <Space direction="vertical" size={2}>
-          <Text strong>{item.Title}</Text>
-          <Text type="secondary">{item.ActivityName}</Text>
+        <Space direction="vertical" size={4}>
+          <Text strong>{item.ActivityName}</Text>
           {item.SystemLocked && <Tag>邀请专用</Tag>}
         </Space>
       ),
     },
     {
-      title: '使用规则',
-      width: 155,
-      render: (_, item) => (
-        <Space direction="vertical" size={2}>
-          <Text>{couponBenefit(item)}</Text>
-          <Text type="secondary">
-            {item.MinimumAmount
-              ? `满 ${
-                  item.CouponType === 0
-                    ? `${item.MinimumAmount} 小时`
-                    : currency(item.MinimumAmount)
-                }`
-              : '无门槛'}{' '}
-            ·{' '}
-            {(item.ApplicableScenes?.length ? item.ApplicableScenes : [0])
-              .map((scene) => scenes[scene])
-              .join(' / ')}
-          </Text>
-        </Space>
-      ),
+      title: '优惠券标题',
+      dataIndex: 'Title',
+      width: 160,
+      render: (_, item) => <Text>{item.Title}</Text>,
+    },
+    {
+      title: '券类型',
+      dataIndex: 'CouponType',
+      width: 92,
+      render: (_, item) => types[item.CouponType] || '—',
+    },
+    {
+      title: '优惠内容',
+      dataIndex: 'Amount',
+      width: 110,
+      render: (_, item) => couponBenefit(item),
+    },
+    {
+      title: '使用门槛',
+      dataIndex: 'MinimumAmount',
+      width: 110,
+      render: (_, item) => formatThreshold(item),
+    },
+    {
+      title: '适用场景',
+      dataIndex: 'ApplicableScenes',
+      width: 110,
+      render: (_, item) => formatScenes(item.ApplicableScenes),
     },
     {
       title: '发放时间',
+      key: 'window',
       width: 170,
       render: (_, item) => (
         <Space direction="vertical" size={2}>
@@ -308,16 +351,30 @@ export default function Coupons() {
       ),
     },
     {
+      title: '领取后有效期',
+      dataIndex: 'Expire',
+      width: 120,
+      render: (_, item) => formatExpire(item.Expire),
+    },
+    {
       title: '发券角色',
-      width: 145,
+      dataIndex: 'ControlRoles',
+      width: 140,
       render: (_, item) =>
         item.ControlRoles?.map((role) => roles[role])
           .filter(Boolean)
           .join('、') || '未配置',
     },
     {
+      title: '分享复领',
+      dataIndex: 'CanReReceive',
+      width: 96,
+      render: (_, item) => (item.CanReReceive === 1 ? '允许' : '不允许'),
+    },
+    {
       title: '发放名额',
-      width: 180,
+      key: 'quota',
+      width: 185,
       render: (_, item) => (
         <Space direction="vertical" size={2}>
           <Text strong>
@@ -331,7 +388,24 @@ export default function Coupons() {
       ),
     },
     {
+      title: '内部备注',
+      dataIndex: 'Description',
+      width: 180,
+      render: (_, item) =>
+        item.Description ? (
+          <Paragraph
+            ellipsis={{ rows: 2, tooltip: item.Description }}
+            style={{ marginBottom: 0 }}
+          >
+            {item.Description}
+          </Paragraph>
+        ) : (
+          '—'
+        ),
+    },
+    {
       title: '状态',
+      dataIndex: 'Status',
       width: 88,
       render: (_, item) => (
         <Tag color={item.Status === 'active' ? 'green' : undefined}>
@@ -341,7 +415,9 @@ export default function Coupons() {
     },
     {
       title: '操作',
+      key: 'action',
       width: 136,
+      fixed: 'right',
       render: (_, item) => (
         <Space>
           {!item.SystemLocked && (
@@ -380,7 +456,7 @@ export default function Coupons() {
           <Space wrap>
             <Input.Search
               aria-label="搜索优惠券"
-              placeholder="券名称或活动名称"
+              placeholder="活动名称或优惠券标题"
               allowClear
               maxLength={30}
               onSearch={(Keyword) =>
@@ -430,7 +506,6 @@ export default function Coupons() {
           columns={columns}
           dataSource={items}
           loading={loading}
-          scroll={{ x: 1075 }}
           locale={{ emptyText: '暂无符合条件的优惠券活动' }}
           pagination={{
             current: query.Page,
@@ -469,7 +544,13 @@ export default function Coupons() {
       >
         {locked && (
           <Alert
-            message={editing?.Title}
+            message={
+              editing
+                ? editing.ActivityName === editing.Title
+                  ? editing.Title
+                  : `${editing.ActivityName} · ${editing.Title}`
+                : ''
+            }
             description="此券已有发放或抽奖预留，可继续调整总名额和发券角色。"
             type="info"
             showIcon
@@ -504,7 +585,7 @@ export default function Coupons() {
               </Form.Item>
               <Form.Item
                 name="Title"
-                label="券名称"
+                label="优惠券标题"
                 rules={[{ required: true, whitespace: true }]}
               >
                 <Input maxLength={30} placeholder="例如 10 元桌游抵扣券" />
@@ -634,7 +715,11 @@ export default function Coupons() {
 
       <Drawer
         title={
-          recordActivity ? `${recordActivity.Title} · 发放记录` : '发放记录'
+          recordActivity
+            ? recordActivity.ActivityName === recordActivity.Title
+              ? `${recordActivity.Title} · 发放记录`
+              : `${recordActivity.ActivityName}（${recordActivity.Title}）· 发放记录`
+            : '发放记录'
         }
         open={!!recordActivity}
         width="min(100%, 760px)"
