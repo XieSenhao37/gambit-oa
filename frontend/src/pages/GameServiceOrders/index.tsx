@@ -63,11 +63,22 @@ export default function GameServiceOrders() {
     [kind, setKind] = useState(initialFilters.kind),
     [keyword, setKeyword] = useState(initialFilters.keyword),
     [loading, setLoading] = useState(false);
-  const [summary, setSummary] = useState({
+  const [summary, setSummary] = useState<{
+    NetIncome: number;
+    DepositLiability: number;
+    PendingAccept: number;
+    PendingDelivery: number;
+    Rented?: number;
+    ReturnRequested: number;
+    DueToday: number;
+    Overdue: number;
+    RefundAttention: number;
+  }>({
     NetIncome: 0,
     DepositLiability: 0,
     PendingAccept: 0,
     PendingDelivery: 0,
+    Rented: 0,
     ReturnRequested: 0,
     DueToday: 0,
     Overdue: 0,
@@ -318,30 +329,44 @@ export default function GameServiceOrders() {
         >
           全部待办
         </button>
-        {[
+        {([
           ['待确认', summary.PendingAccept, 'pending_confirmation'],
           ['待交付', summary.PendingDelivery, 'accepted'],
+          ['出租中', summary.Rented, 'rented'],
           ['归还待处理', summary.ReturnRequested, 'return_requested'],
           ['今日应还', summary.DueToday, 'due_today'],
           ['已逾期', summary.Overdue, 'overdue'],
           ['退款待处理', summary.RefundAttention, 'refund_attention'],
-        ].map(([label, count, value]) => (
+        ] as [string, number | undefined, string][]).map(([label, count, value]) => (
           <button
-            key={String(value)}
+            key={value}
             type="button"
             className={`${status === value ? 'is-active' : ''} ${
               value === 'overdue' && Number(count) > 0 ? 'has-warning' : ''
             }`}
             aria-pressed={status === value}
             onClick={() => {
-              setStatus(String(value));
+              setStatus(value);
               setPage(1);
             }}
           >
             {label}
-            <span>{summaryReady ? count : '—'}</span>
+            {(!summaryReady || typeof count === 'number') && (
+              <span>{summaryReady ? count : '—'}</span>
+            )}
           </button>
         ))}
+        <button
+          type="button"
+          className={status === '' ? 'is-active' : ''}
+          aria-pressed={status === ''}
+          onClick={() => {
+            setStatus('');
+            setPage(1);
+          }}
+        >
+          全部订单
+        </button>
       </div>
       <div className="oa-panel oa-order-list-panel">
         <div className="oa-order-toolbar">

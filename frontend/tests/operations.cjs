@@ -27,6 +27,7 @@ assert.equal(readOrderFilters('?status=overdue&page=3').page,3);
 assert.equal(readOrderFilters('?status=unknown&page=-4&kind=unsupported').status,'todo');
 assert.equal(readOrderFilters('?page=1.5').page,1);
 assert.equal(readOrderFilters('?status=').status,'');
+assert.equal(readOrderFilters('?status=rented').status,'rented');
 assert.equal(orderAction({Kind:'purchase',Status:'completed'}),'');
 assert.equal(orderAction({Kind:'purchase',Status:'rented'}),'');
 assert.equal(orderAction({Kind:'buyout',Status:'awaiting_payment'}),'');
