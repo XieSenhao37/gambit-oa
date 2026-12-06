@@ -240,3 +240,52 @@ export async function queryPointLotteryRecords(params: {
     { params },
   );
 }
+
+export async function getStorePointQuotaOverview(params?: {
+  Month?: string;
+  Scope?: 'all' | 'store';
+}) {
+  return request<API.Response<API.StorePointQuotaOverviewData>>(
+    '/admin_api/point/v1/store-quota/overview',
+    { params },
+  );
+}
+
+export async function queryStorePointIssuance(params?: {
+  Month?: string;
+  Scope?: 'all' | 'store';
+  TargetStoreId?: number;
+  Type?: string;
+  Keyword?: string;
+  current?: number;
+  pageSize?: number;
+}) {
+  return request<API.Response<API.StorePointIssuanceData>>(
+    '/admin_api/point/v1/store-quota/issuance',
+    { params },
+  );
+}
+
+export async function queryStorePointQuotaLedgers(params?: {
+  Scope?: 'all' | 'store';
+  TargetStoreId?: number;
+  EntryType?: 'topup' | 'adjustment';
+  TargetMonth?: string;
+  current?: number;
+  pageSize?: number;
+}) {
+  return request<API.Response<API.StorePointQuotaLedgersData>>(
+    '/admin_api/point/v1/store-quota/ledgers',
+    { params },
+  );
+}
+
+export async function createStorePointQuotaLedger(data: API.CreateStorePointQuotaLedgerParams) {
+  return request<API.Response<API.StorePointQuotaLedgerItem>>(
+    '/admin_api/point/v1/store-quota/ledgers',
+    {
+      method: 'POST',
+      data,
+    },
+  );
+}

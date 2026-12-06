@@ -1093,4 +1093,119 @@ declare namespace API {
     CostPoints: number;
     CouponRecordId?: number | null;
   }
+
+  interface StorePointQuotaChannelItem {
+    Type: string;
+    TypeText: string;
+    Points: number;
+  }
+
+  interface StorePointQuotaStoreRow {
+    StoreId: number;
+    StoreName: string;
+    InitialQuotaPoints: number;
+    TopupPoints: number;
+    AdjustmentPoints: number;
+    TotalQuotaPoints: number;
+    TotalIssuedPoints: number;
+    TotalRefundedPoints: number;
+    TotalNetIssuedPoints: number;
+    RemainingQuotaPoints: number;
+    DebtPoints: number;
+    MonthIssuedPoints: number;
+    MonthRefundedPoints: number;
+    MonthNetIssuedPoints: number;
+    MonthTopupPoints: number;
+    ChannelBreakdown: StorePointQuotaChannelItem[];
+  }
+
+  interface StorePointQuotaSummary {
+    StoreCount: number;
+    TotalInitialQuotaPoints: number;
+    TotalTopupPoints: number;
+    TotalAdjustmentPoints: number;
+    TotalQuotaPoints: number;
+    TotalIssuedPoints: number;
+    TotalRefundedPoints: number;
+    TotalNetIssuedPoints: number;
+    TotalRemainingQuotaPoints: number;
+    TotalDebtPoints: number;
+    DebtStoreCount: number;
+    MonthIssuedPoints: number;
+    MonthRefundedPoints: number;
+    MonthNetIssuedPoints: number;
+    MonthTopupPoints: number;
+  }
+
+  interface StorePointQuotaOverviewData {
+    Month: string;
+    QuotaStartDate: string;
+    PointUnitYuan: number;
+    DefaultInitialQuotaPoints: number;
+    Summary: StorePointQuotaSummary;
+    Stores: StorePointQuotaStoreRow[];
+    HeadquartersPoints?: {
+      TotalIssuedPoints: number;
+      MonthIssuedPoints: number;
+    };
+  }
+
+  interface StorePointIssuanceItem {
+    Id: number;
+    StoreId: number;
+    StoreName: string;
+    OpenID: string;
+    UserNickName: string;
+    Type: string;
+    TypeText: string;
+    Direction: 'in' | 'out';
+    Amount: number;
+    SignedPoints: number;
+    Remark: string;
+    BizKey: string;
+    CreatedAt: string;
+  }
+
+  interface StorePointIssuanceData {
+    Month: string;
+    Total: number;
+    CurrentPage: number;
+    PageSize: number;
+    Items: StorePointIssuanceItem[];
+  }
+
+  interface StorePointQuotaLedgerItem {
+    Id: number;
+    StoreId: number;
+    StoreName: string;
+    EntryType: 'topup' | 'adjustment';
+    EntryTypeText: string;
+    Points: number;
+    AmountCents: number;
+    AmountYuan: number;
+    TargetMonth: string;
+    PaymentRef: string;
+    Remark: string;
+    RequestKey: string;
+    OperatorUserId: number;
+    OperatorName: string;
+    CreatedAt: string;
+  }
+
+  interface StorePointQuotaLedgersData {
+    Total: number;
+    CurrentPage: number;
+    PageSize: number;
+    Items: StorePointQuotaLedgerItem[];
+  }
+
+  interface CreateStorePointQuotaLedgerParams {
+    TargetStoreId: number;
+    EntryType: 'topup' | 'adjustment';
+    Points: number;
+    TargetMonth?: string;
+    PaymentRef?: string;
+    Remark?: string;
+    RequestKey: string;
+  }
 }

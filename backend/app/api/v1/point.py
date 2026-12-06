@@ -6,7 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import re
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, abort, g, jsonify, request
 from sqlalchemy import or_
 
 from app import db
@@ -20,6 +20,7 @@ from app.models import (
     User,
 )
 from app.services.cos_service import upload_file_to_cos
+from app.services import store_point_quota as store_point_quota_service
 from app.settlement.models import SettlementCostRule
 from app.security.policy import audit
 
@@ -789,3 +790,90 @@ def update_point_config():
     db.session.commit()
 
     return jsonify({'Code': 0, 'Message': '保存成功', 'Data': value})
+
+
+# ---------------------------------------------------------------------------
+# 门店积分额度与发放统计
+# ---------------------------------------------------------------------------
+
+def _quota_scope_store_id():
+    if not g.staff.headquarters:
+        return g.store_id
+    return None if request.args.get('Scope') == 'all' else g.store_id
+
+
+@point_bp.route('/store-quota/overview', methods=['GET'])
+@login_required('store-point-quota')
+def get_store_quota_overview():
+    try:
+        data = store_point_quota_service.get_quota_overview(
+            month_str=request.args.get('Month'),
+            scope_store_id=_quota_scope_store_id(),
+        )
+    except ValueError as exc:
+        return jsonify({'Code': 1, 'Message': str(exc), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': data})
+
+
+@point_bp.route('/store-quota/issuance', methods=['GET'])
+@login_required('store-point-quota')
+def list_store_quota_issuance():
+    scope_store_id = _quota_scope_store_id()
+    store_filter = request.args.get('TargetStoreId', type=int) if scope_store_id is None else None
+    try:
+        data = store_point_quota_service.list_issuance_records(
+            month_str=request.args.get('Month'),
+            scope_store_id=scope_store_id,
+            store_id_filter=store_filter,
+            tx_type=request.args.get('Type'),
+            keyword=request.args.get('Keyword'),
+            page=request.args.get('current', type=int) or request.args.get('Current', 1, type=int),
+            page_size=request.args.get('pageSize', type=int) or request.args.get('PageSize', 20, type=int),
+        )
+    except ValueError as exc:
+        return jsonify({'Code': 1, 'Message': str(exc), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': data})
+
+
+@point_bp.route('/store-quota/ledgers', methods=['GET'])
+@login_required('store-point-quota')
+def list_store_quota_ledgers():
+    scope_store_id = _quota_scope_store_id()
+    store_filter = request.args.get('TargetStoreId', type=int) if scope_store_id is None else None
+    target_month = (request.args.get('TargetMonth') or '').strip() or None
+    if target_month:
+        try:
+            store_point_quota_service.parse_quota_month(target_month)
+        except ValueError as exc:
+            return jsonify({'Code': 1, 'Message': str(exc), 'Data': None}), 400
+    data = store_point_quota_service.list_quota_ledgers(
+        scope_store_id=scope_store_id,
+        store_id_filter=store_filter,
+        entry_type=(request.args.get('EntryType') or '').strip() or None,
+        target_month=target_month,
+        page=request.args.get('current', type=int) or request.args.get('Current', 1, type=int),
+        page_size=request.args.get('pageSize', type=int) or request.args.get('PageSize', 20, type=int),
+    )
+    return jsonify({'Code': 0, 'Message': 'success', 'Data': data})
+
+
+@point_bp.route('/store-quota/ledgers', methods=['POST'])
+@login_required('store-point-quota')
+def create_store_quota_ledger():
+    if not g.staff.headquarters:
+        abort(403, description='仅总部可登记门店注资或调整额度')
+    body = request.get_json(silent=True) or {}
+    try:
+        item = store_point_quota_service.create_quota_ledger(
+            store_id=body.get('TargetStoreId'),
+            entry_type=body.get('EntryType'),
+            points=body.get('Points'),
+            target_month=body.get('TargetMonth'),
+            payment_ref=body.get('PaymentRef'),
+            remark=body.get('Remark'),
+            request_key=body.get('RequestKey'),
+            operator_user_id=g.staff.user_id,
+        )
+    except ValueError as exc:
+        return jsonify({'Code': 1, 'Message': str(exc), 'Data': None}), 400
+    return jsonify({'Code': 0, 'Message': '登记成功', 'Data': item})

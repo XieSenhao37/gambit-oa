@@ -625,6 +625,7 @@ class PointTransaction(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, comment='积分流水 id')
     open_id = db.Column(db.String(60), nullable=False, comment='用户 OpenID')
     account_id = db.Column(db.Integer, nullable=False, comment='关联 point_accounts.id')
+    store_id = db.Column(db.Integer, comment='归属门店ID：>0为实体门店，0为总部，NULL为未指定')
     type = db.Column(db.String(32), nullable=False, comment='流水类型')
     direction = db.Column(db.String(8), nullable=False, comment='积分方向：in/out')
     amount = db.Column(db.Integer, nullable=False, comment='本次变动积分')
@@ -734,3 +735,21 @@ class PointRedeemOrder(db.Model):
         uselist=False,
         lazy='select'
     )
+
+
+class StorePointQuotaLedger(db.Model):
+    __tablename__ = 'store_point_quota_ledgers'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True, comment='门店积分额度台账 id')
+    store_id = db.Column(db.Integer, nullable=False, comment='关联 stores.id')
+    entry_type = db.Column(db.String(24), nullable=False, default='topup', comment='类型：topup-注资补齐，adjustment-额度调整')
+    points = db.Column(db.Integer, nullable=False, comment='变动积分数（正数增加额度，负数扣减额度）')
+    amount_cents = db.Column(db.Integer, nullable=False, comment='对应金额（分，1分=1元，即 points * 100）')
+    target_month = db.Column(db.String(7), comment='归属月份 YYYY-MM，可空')
+    payment_ref = db.Column(db.String(200), comment='收款/转账凭证备注')
+    remark = db.Column(db.String(255), comment='备注说明')
+    request_key = db.Column(db.String(64), nullable=False, unique=True, comment='幂等请求标识')
+    operator_user_id = db.Column(db.Integer, nullable=False, comment='操作人 user_id')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, comment='创建时间')
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, comment='更新时间')
+    deleted_at = db.Column(db.DateTime, comment='删除时间')

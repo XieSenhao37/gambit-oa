@@ -238,6 +238,17 @@
     }
   },
   {
+    "id": "store-point-quota",
+    "path": "/store-point-quota",
+    "name": "门店积分额度",
+    "component": "./StorePointQuota",
+    "scope": "store",
+    "group": {
+      "id": "member-center",
+      "name": "会员与积分"
+    }
+  },
+  {
     "id": "events",
     "path": "/events",
     "name": "赛事管理",
