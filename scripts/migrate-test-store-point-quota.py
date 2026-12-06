@@ -35,7 +35,8 @@ if hashlib.sha256(sql.encode()).hexdigest() != payload['SHA256']:
     sys.exit('MIGRATION_BLOCKED: schema checksum differs')
 
 clean = re.sub(r'(?m)^--[^\n]*', '', sql)
-if any(word in clean.upper() for word in ('DROP TABLE', 'TRUNCATE', 'DELETE FROM', 'INSERT INTO', 'UPDATE ')):
+scrubbed = re.sub(r'\bON\s+UPDATE\s+CURRENT_TIMESTAMP(?:\(\d+\))?', '', clean, flags=re.I)
+if any(word in scrubbed.upper() for word in ('DROP TABLE', 'TRUNCATE', 'DELETE FROM', 'INSERT INTO', 'UPDATE ')):
     sys.exit('MIGRATION_BLOCKED: business-data mutation')
 
 statements = [s.strip() for s in clean.split(';') if s.strip()]
