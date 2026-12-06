@@ -227,17 +227,6 @@
     }
   },
   {
-    "id": "point-withdraws",
-    "path": "/point-withdraws",
-    "name": "积分提取记录",
-    "component": "./PointWithdraws",
-    "scope": "store",
-    "group": {
-      "id": "member-center",
-      "name": "会员与积分"
-    }
-  },
-  {
     "id": "store-point-quota",
     "path": "/store-point-quota",
     "name": "门店积分额度",

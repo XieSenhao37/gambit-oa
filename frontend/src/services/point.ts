@@ -111,19 +111,6 @@ export async function deletePointProduct(productId: number) {
   );
 }
 
-// 积分提取审计
-export async function queryPointWithdraws(
-  params: API.QueryPointWithdrawsParams,
-) {
-  return request<API.Response<API.PointWithdrawListData>>(
-    '/admin_api/point/v1/withdraws',
-    {
-      method: 'GET',
-      params,
-    },
-  );
-}
-
 // 积分兑换明细
 export async function queryPointRedeemOrders(
   params: API.QueryPointRedeemOrdersParams,

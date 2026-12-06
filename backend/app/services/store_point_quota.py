@@ -367,7 +367,19 @@ def list_issuance_records(
         if target_store is None or store_map.get(txn.id, 0) == target_store
     ]
 
-    open_ids = {txn.open_id for txn in filtered if txn.open_id}
+    withdraw_ids = {txn.related_withdraw_id for txn in filtered if txn.related_withdraw_id}
+    withdraw_issuer_map = {}
+    if withdraw_ids:
+        withdraw_rows = (
+            PointWithdrawRecord.query.execution_options(global_reference_check=True)
+            .filter(PointWithdrawRecord.id.in_(withdraw_ids))
+            .all()
+        )
+        withdraw_issuer_map = {rec.id: (rec.issuer_open_id or '') for rec in withdraw_rows}
+
+    open_ids = {txn.open_id for txn in filtered if txn.open_id} | {
+        oid for oid in withdraw_issuer_map.values() if oid
+    }
     users = User.query.filter(User.open_id.in_(open_ids)).all() if open_ids else []
     user_map = {u.open_id: u for u in users}
 
@@ -377,9 +389,18 @@ def list_issuance_records(
         for txn in filtered:
             user = user_map.get(txn.open_id)
             nick = (user.nick_name or '').lower() if user else ''
+            issuer_oid = (
+                withdraw_issuer_map.get(txn.related_withdraw_id, '')
+                if txn.related_withdraw_id
+                else ''
+            )
+            issuer_user = user_map.get(issuer_oid) if issuer_oid else None
+            issuer_nick = (issuer_user.nick_name or '').lower() if issuer_user else ''
             if (
                 kw in (txn.open_id or '').lower()
                 or kw in nick
+                or kw in issuer_oid.lower()
+                or kw in issuer_nick
                 or kw in (txn.remark or '').lower()
                 or kw in (txn.biz_key or '').lower()
             ):
@@ -396,6 +417,12 @@ def list_issuance_records(
     for txn in page_items:
         sid = store_map.get(txn.id, 0)
         user = user_map.get(txn.open_id)
+        issuer_oid = (
+            withdraw_issuer_map.get(txn.related_withdraw_id, '')
+            if txn.related_withdraw_id
+            else ''
+        )
+        issuer_user = user_map.get(issuer_oid) if issuer_oid else None
         signed = txn.amount if txn.direction == 'in' else -txn.amount
         items.append({
             'Id': txn.id,
@@ -403,6 +430,10 @@ def list_issuance_records(
             'StoreName': stores.get(sid, f'门店 #{sid}'),
             'OpenID': txn.open_id,
             'UserNickName': user.nick_name if user and user.nick_name else '',
+            'IssuerOpenID': issuer_oid,
+            'IssuerNickName': (
+                issuer_user.nick_name if issuer_user and issuer_user.nick_name else ''
+            ),
             'Type': txn.type,
             'TypeText': CHANNEL_LABELS.get(txn.type, txn.type),
             'Direction': txn.direction,

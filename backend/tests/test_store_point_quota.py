@@ -76,6 +76,7 @@ class StorePointQuotaTest(unittest.TestCase):
                 points=15,
                 status=1,
                 store_id=2,
+                issuer_open_id='store1-worker',
                 expire_at=datetime(2026, 12, 3, 12, 0, 0),
             ),
         ])
@@ -324,7 +325,25 @@ class StorePointQuotaTest(unittest.TestCase):
 
         hq_issuance_s2 = self._call('hq-token', path='/issuance?Month=2026-12&Scope=all&TargetStoreId=2', store_id='1')
         self.assertEqual(hq_issuance_s2.status_code, 200, hq_issuance_s2.json)
-        self.assertEqual([item['StoreId'] for item in hq_issuance_s2.json['Data']['Items']], [2, 2])
+        items_s2 = hq_issuance_s2.json['Data']['Items']
+        self.assertEqual([item['StoreId'] for item in items_s2], [2, 2])
+        withdraw_item = next(item for item in items_s2 if item['Type'] == 'withdraw_issue')
+        event_item = next(item for item in items_s2 if item['Type'] == 'event_checkin')
+        self.assertEqual(withdraw_item['IssuerOpenID'], 'store1-worker')
+        self.assertEqual(withdraw_item['IssuerNickName'], '南山店员')
+        self.assertEqual(event_item['IssuerOpenID'], '')
+        self.assertEqual(event_item['IssuerNickName'], '')
+
+        issuer_search = self._call('hq-token', path='/issuance?Month=2026-12&Scope=all&Keyword=南山店员')
+        self.assertEqual(issuer_search.status_code, 200, issuer_search.json)
+        self.assertEqual([item['Id'] for item in issuer_search.json['Data']['Items']], [4])
+
+        # Old /withdraws route has been removed.
+        old_withdraws = self.client.get(
+            '/admin_api/point/v1/withdraws',
+            headers={'Authorization': 'Bearer hq-token', 'X-Store-ID': '1'},
+        )
+        self.assertEqual(old_withdraws.status_code, 404)
 
     def test_store_scope_and_permissions(self):
         # Manager at store 1 sees only store 1 even with Scope=all and TargetStoreId=2

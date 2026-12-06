@@ -966,35 +966,6 @@ declare namespace API {
     Status: 0 | 1;
   }
 
-  // 积分提取审计
-  interface PointWithdrawItem {
-    Id: number;
-    OpenID: string;
-    UserNickName: string;
-    Points: number;
-    Status: 0 | 1 | 2 | 3;
-    StatusText: string;
-    IssuerOpenID: string;
-    IssuerNickName: string;
-    IssuedAt?: string;
-    ExpireAt?: string;
-    CreatedAt?: string;
-  }
-
-  interface PointWithdrawListData {
-    Total: number;
-    CurrentPage: number;
-    PageSize: number;
-    Items: PointWithdrawItem[];
-  }
-
-  interface QueryPointWithdrawsParams {
-    current?: number;
-    pageSize?: number;
-    Keyword?: string;
-    Status?: 0 | 1 | 2 | 3;
-  }
-
   // 积分兑换明细
   interface PointRedeemOrderItem {
     Id: number;
@@ -1156,6 +1127,8 @@ declare namespace API {
     StoreName: string;
     OpenID: string;
     UserNickName: string;
+    IssuerOpenID: string;
+    IssuerNickName: string;
     Type: string;
     TypeText: string;
     Direction: 'in' | 'out';

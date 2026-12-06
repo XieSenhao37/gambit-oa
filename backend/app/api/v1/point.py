@@ -1,6 +1,6 @@
 """积分系统管理接口（OA 直连数据库，供小程序读取使用）
 
-包含：积分商品分类 CRUD、积分商品 CRUD（含图片/上下架/删除）、积分提取审计（只读）、积分规则配置读写。
+包含：积分商品分类 CRUD、积分商品 CRUD（含图片/上下架/删除）、门店积分额度与发放明细、积分规则配置读写。
 """
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -16,7 +16,6 @@ from app.models import (
     PointProduct,
     PointProductCategory,
     PointRedeemOrder,
-    PointWithdrawRecord,
     User,
 )
 from app.services.cos_service import upload_file_to_cos
@@ -36,13 +35,6 @@ DEFAULT_POINT_CONFIG = {
     'EarnThresholdAmount': 1000,
     'EarnPoints': 1,
     'MaxWithdrawPerTime': 0,
-}
-
-WITHDRAW_STATUS_TEXT = {
-    0: '待发放',
-    1: '已发放',
-    2: '已过期',
-    3: '已取消',
 }
 
 REDEEM_ORDER_STATUS_TEXT = {
@@ -165,24 +157,6 @@ def _serialize_product(product, category_map=None):
         ),
         'CreatedAt': _format_time(product.created_at),
         'UpdatedAt': _format_time(product.updated_at),
-    }
-
-
-def _serialize_withdraw(record):
-    user = record.user
-    issuer = record.issuer
-    return {
-        'Id': record.id,
-        'OpenID': record.open_id,
-        'UserNickName': user.nick_name if user else '',
-        'Points': record.points,
-        'Status': int(record.status) if record.status is not None else 0,
-        'StatusText': WITHDRAW_STATUS_TEXT.get(int(record.status) if record.status is not None else 0, ''),
-        'IssuerOpenID': record.issuer_open_id or '',
-        'IssuerNickName': issuer.nick_name if issuer else '',
-        'IssuedAt': _format_time(record.issued_at),
-        'ExpireAt': _format_time(record.expire_at),
-        'CreatedAt': _format_time(record.created_at),
     }
 
 
@@ -629,40 +603,6 @@ def delete_product(product_id):
     product.deleted_at = datetime.utcnow()
     db.session.commit()
     return jsonify({'Code': 0, 'Message': '删除成功', 'Data': None})
-
-
-# ---------------------------------------------------------------------------
-# 积分提取审计（只读）
-# ---------------------------------------------------------------------------
-
-@point_bp.route('/withdraws', methods=['GET'])
-@login_required('point-withdraws')
-def list_withdraws():
-    page = request.args.get('current', 1, type=int)
-    page_size = request.args.get('pageSize', 20, type=int)
-    keyword = (request.args.get('Keyword') or '').strip()
-    status = request.args.get('Status', type=int)
-
-    query = PointWithdrawRecord.query.filter(PointWithdrawRecord.deleted_at.is_(None))
-    if keyword:
-        query = query.filter(PointWithdrawRecord.open_id.like(f'%{keyword}%'))
-    if status is not None:
-        query = query.filter(PointWithdrawRecord.status == status)
-
-    pagination = query.order_by(PointWithdrawRecord.id.desc()).paginate(
-        page=page, per_page=page_size, error_out=False
-    )
-
-    return jsonify({
-        'Code': 0,
-        'Message': 'success',
-        'Data': {
-            'Total': pagination.total,
-            'CurrentPage': pagination.page,
-            'PageSize': page_size,
-            'Items': [_serialize_withdraw(r) for r in pagination.items],
-        },
-    })
 
 
 # ---------------------------------------------------------------------------

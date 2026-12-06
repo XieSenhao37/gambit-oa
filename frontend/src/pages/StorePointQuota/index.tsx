@@ -428,6 +428,13 @@ export default function StorePointQuotaPage() {
       render: (name: string, row) => name || row.OpenID,
     },
     {
+      title: '发放员工',
+      dataIndex: 'IssuerNickName',
+      key: 'IssuerNickName',
+      width: 120,
+      render: (name: string, row) => name || row.IssuerOpenID || '-',
+    },
+    {
       title: '说明',
       dataIndex: 'Remark',
       key: 'Remark',
@@ -683,8 +690,8 @@ export default function StorePointQuotaPage() {
                       />
                       <Input.Search
                         allowClear
-                        placeholder="搜索会员昵称 / 说明 / 业务单号"
-                        style={{ width: 260 }}
+                        placeholder="搜索会员 / 发放员工 / 说明 / 业务单号"
+                        style={{ width: 280 }}
                         value={keywordInput}
                         onChange={(e) => {
                           const v = e.target.value;
@@ -705,7 +712,7 @@ export default function StorePointQuotaPage() {
                       loading={issuanceLoading}
                       dataSource={issuanceData?.Items ?? []}
                       columns={issuanceColumns}
-                      scroll={{ x: 980 }}
+                      scroll={{ x: 1080 }}
                       pagination={{
                         current: issuancePage,
                         pageSize: issuancePageSize,
