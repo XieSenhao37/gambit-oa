@@ -1,10 +1,11 @@
 from functools import wraps
+import re
 import traceback
 import uuid
 from pathlib import Path
 from werkzeug.exceptions import HTTPException
 from flask import Blueprint, jsonify, request, current_app
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, text
 
 from app.models import PayOrder, PointAccount, User, WalletAccount
 from app import db
@@ -19,6 +20,8 @@ USER_LIST_SORT_FIELDS = {
     'WalletBalance': 'wallet_balance',
     'TotalConsumptionAmount': 'total_consumption_amount',
 }
+_OPEN_ID_COLLATION_CACHE: dict[tuple[int, str], str | None] = {}
+_VALID_COLLATION_RE = re.compile(r'^[A-Za-z0-9_]+$')
 
 
 def _user_list_errors(fn):
@@ -55,6 +58,56 @@ def _format_user_time(value):
     return value.strftime('%Y-%m-%d %H:%M:%S')
 
 
+def _mysql_target_collation(target_table: str) -> str | None:
+    bind = db.session.get_bind()
+    if bind.dialect.name != 'mysql':
+        return None
+    cache_key = (id(bind), target_table)
+    use_cache = not current_app.testing
+    if use_cache and cache_key in _OPEN_ID_COLLATION_CACHE:
+        return _OPEN_ID_COLLATION_CACHE[cache_key]
+    try:
+        rows = db.session.execute(
+            text(
+                'SELECT TABLE_NAME, COLLATION_NAME '
+                'FROM information_schema.COLUMNS '
+                'WHERE TABLE_SCHEMA = DATABASE() '
+                'AND TABLE_NAME IN (:users_table, :target_table) '
+                'AND COLUMN_NAME = :column_name'
+            ),
+            {
+                'users_table': User.__tablename__,
+                'target_table': target_table,
+                'column_name': 'open_id',
+            },
+        ).all()
+    except Exception:
+        current_app.logger.warning('user_list collation_probe_failed target=%s', target_table)
+        return None
+    collations = {table_name: collation for table_name, collation in rows}
+    users_collation = collations.get(User.__tablename__)
+    target_collation = collations.get(target_table)
+    # Only apply explicit COLLATE when MySQL tables actually differ (e.g. legacy
+    # utf8mb4_unicode_ci wallet_accounts vs utf8mb4_0900_ai_ci users). Forcing
+    # COLLATE when both sides already match breaks index lookup on the joined column.
+    resolved = None
+    if (
+        users_collation
+        and target_collation
+        and users_collation != target_collation
+        and _VALID_COLLATION_RE.match(target_collation)
+    ):
+        resolved = target_collation
+    if use_cache:
+        _OPEN_ID_COLLATION_CACHE[cache_key] = resolved
+    return resolved
+
+
+def _open_id_join_expr(target_table: str):
+    collation = _mysql_target_collation(target_table)
+    return User.open_id.collate(collation) if collation else User.open_id
+
+
 def _consumption_subquery():
     return db.session.query(
         PayOrder.open_id.label('open_id'),
@@ -69,12 +122,147 @@ def _consumption_subquery():
     ).group_by(PayOrder.open_id).subquery()
 
 
+def _fetch_point_balances(open_ids: list[str]) -> dict[str, int]:
+    if not open_ids:
+        return {}
+    rows = db.session.query(
+        PointAccount.open_id,
+        PointAccount.balance,
+    ).filter(
+        PointAccount.deleted_at.is_(None),
+        PointAccount.open_id.in_(open_ids),
+    ).all()
+    return {open_id: int(balance or 0) for open_id, balance in rows}
+
+
+def _fetch_wallet_balances(open_ids: list[str]) -> dict[str, int]:
+    if not open_ids:
+        return {}
+    rows = db.session.query(
+        WalletAccount.open_id,
+        WalletAccount.balance,
+    ).filter(
+        WalletAccount.deleted_at.is_(None),
+        WalletAccount.open_id.in_(open_ids),
+    ).all()
+    return {open_id: int(balance or 0) for open_id, balance in rows}
+
+
+def _fetch_consumption_amounts(open_ids: list[str]) -> dict[str, int]:
+    if not open_ids:
+        return {}
+    rows = db.session.query(
+        PayOrder.open_id,
+        func.coalesce(func.sum(PayOrder.amount), 0),
+    ).filter(
+        PayOrder.deleted_at.is_(None),
+        PayOrder.pay_status == 1,
+        or_(
+            PayOrder.play_order_id.isnot(None),
+            PayOrder.catering_id.isnot(None),
+        ),
+        PayOrder.open_id.in_(open_ids),
+    ).group_by(PayOrder.open_id).all()
+    return {open_id: int(total or 0) for open_id, total in rows}
+
+
+def _query_user_page(base_query, sort_field: str | None, sort_order: str, page_size: int, offset: int):
+    if sort_field is None:
+        page_users = base_query.order_by(User.id.asc()).limit(page_size).offset(offset).all()
+        open_ids = list({user.open_id for user in page_users if user.open_id})
+        point_map = _fetch_point_balances(open_ids)
+        wallet_map = _fetch_wallet_balances(open_ids)
+        consumption_map = _fetch_consumption_amounts(open_ids)
+        return [
+            (
+                user,
+                point_map.get(user.open_id, 0),
+                wallet_map.get(user.open_id, 0),
+                consumption_map.get(user.open_id, 0),
+            )
+            for user in page_users
+        ]
+
+    if sort_field == 'PointBalance':
+        point_balance = func.coalesce(PointAccount.balance, 0).label('point_balance')
+        sort_expr = point_balance.asc() if sort_order == 'asc' else point_balance.desc()
+        rows = base_query.with_entities(User, point_balance).outerjoin(
+            PointAccount,
+            and_(
+                PointAccount.open_id == _open_id_join_expr(PointAccount.__tablename__),
+                PointAccount.deleted_at.is_(None),
+            ),
+        ).order_by(sort_expr, User.id.asc()).limit(page_size).offset(offset).all()
+        open_ids = list({user.open_id for user, _ in rows if user.open_id})
+        wallet_map = _fetch_wallet_balances(open_ids)
+        consumption_map = _fetch_consumption_amounts(open_ids)
+        return [
+            (
+                user,
+                int(point_balance_value or 0),
+                wallet_map.get(user.open_id, 0),
+                consumption_map.get(user.open_id, 0),
+            )
+            for user, point_balance_value in rows
+        ]
+
+    if sort_field == 'WalletBalance':
+        wallet_balance = func.coalesce(WalletAccount.balance, 0).label('wallet_balance')
+        sort_expr = wallet_balance.asc() if sort_order == 'asc' else wallet_balance.desc()
+        rows = base_query.with_entities(User, wallet_balance).outerjoin(
+            WalletAccount,
+            and_(
+                WalletAccount.open_id == _open_id_join_expr(WalletAccount.__tablename__),
+                WalletAccount.deleted_at.is_(None),
+            ),
+        ).order_by(sort_expr, User.id.asc()).limit(page_size).offset(offset).all()
+        open_ids = list({user.open_id for user, _ in rows if user.open_id})
+        point_map = _fetch_point_balances(open_ids)
+        consumption_map = _fetch_consumption_amounts(open_ids)
+        return [
+            (
+                user,
+                point_map.get(user.open_id, 0),
+                int(wallet_balance_value or 0),
+                consumption_map.get(user.open_id, 0),
+            )
+            for user, wallet_balance_value in rows
+        ]
+
+    consumption_subquery = _consumption_subquery()
+    total_consumption_amount = func.coalesce(
+        consumption_subquery.c.total_consumption_amount,
+        0,
+    ).label('total_consumption_amount')
+    sort_expr = (
+        total_consumption_amount.asc()
+        if sort_order == 'asc'
+        else total_consumption_amount.desc()
+    )
+    rows = base_query.with_entities(User, total_consumption_amount).outerjoin(
+        consumption_subquery,
+        consumption_subquery.c.open_id == _open_id_join_expr(PayOrder.__tablename__),
+    ).order_by(sort_expr, User.id.asc()).limit(page_size).offset(offset).all()
+    open_ids = list({user.open_id for user, _ in rows if user.open_id})
+    point_map = _fetch_point_balances(open_ids)
+    wallet_map = _fetch_wallet_balances(open_ids)
+    return [
+        (
+            user,
+            point_map.get(user.open_id, 0),
+            wallet_map.get(user.open_id, 0),
+            int(total_consumption_value or 0),
+        )
+        for user, total_consumption_value in rows
+    ]
+
+
 @user_bp.route('/list', methods=['GET'])
 @login_required('users')
 @_user_list_errors
 def get_user_list():
-    page = request.args.get('Current', 1, type=int)  # 改为小写 current
-    page_size = request.args.get('PageSize', 10, type=int)  # 改为小写 pageSize
+    page = max(1, request.args.get('Current', 1, type=int) or 1)
+    page_size = max(1, request.args.get('PageSize', 10, type=int) or 10)
     id = request.args.get('Id', type=int)
     open_id = request.args.get('OpenId')
     role = request.args.get('Role', type=int)
@@ -94,43 +282,8 @@ def get_user_list():
     if sort_field is None:
         sort_order = 'asc'
 
-    consumption_subquery = _consumption_subquery()
-    point_balance = func.coalesce(PointAccount.balance, 0).label('point_balance')
-    wallet_balance = func.coalesce(WalletAccount.balance, 0).label('wallet_balance')
-    total_consumption_amount = func.coalesce(
-        consumption_subquery.c.total_consumption_amount,
-        0,
-    ).label('total_consumption_amount')
-    # Existing wallet tables use utf8mb4_unicode_ci, while newer users tables
-    # can use MySQL 8's utf8mb4_0900_ai_ci. An implicit column comparison raises
-    # error 1267. Collate the user side explicitly, leaving the wallet lookup
-    # column bare so its existing index can still serve the join.
-    wallet_user_open_id = User.open_id
-    if db.session.get_bind().dialect.name == 'mysql':
-        wallet_user_open_id = wallet_user_open_id.collate('utf8mb4_unicode_ci')
-
-    # 构建查询条件
-    query = db.session.query(
-        User,
-        point_balance,
-        wallet_balance,
-        total_consumption_amount,
-    ).outerjoin(
-        PointAccount,
-        and_(
-            PointAccount.open_id == User.open_id,
-            PointAccount.deleted_at.is_(None),
-        ),
-    ).outerjoin(
-        WalletAccount,
-        and_(
-            WalletAccount.open_id == wallet_user_open_id,
-            WalletAccount.deleted_at.is_(None),
-        ),
-    ).outerjoin(
-        consumption_subquery,
-        consumption_subquery.c.open_id == User.open_id,
-    ).filter(User.deleted_at.is_(None))
+    # 仅在 users 基础查询上筛选和计数，避免 COUNT(*) 重复执行多表外连接与全表订单聚合。
+    query = db.session.query(User).filter(User.deleted_at.is_(None))
 
     from flask import g
     if not g.staff.headquarters:
@@ -168,24 +321,12 @@ def get_user_list():
                 User.month_card_expire <= datetime.now(),
             ))
 
-    sort_columns = {
-        'PointBalance': point_balance,
-        'WalletBalance': wallet_balance,
-        'TotalConsumptionAmount': total_consumption_amount,
-    }
-    sort_column = sort_columns.get(sort_field, User.id)
-    query = query.order_by(
-        sort_column.asc() if sort_order == 'asc' else sort_column.desc()
-    )
-    if sort_field:
-        query = query.order_by(User.id.asc())
-
-    # 分页查询
-    pagination = query.paginate(
-        page=page,
-        per_page=page_size,
-        error_out=False
-    )
+    total = query.with_entities(func.count(User.id)).scalar() or 0
+    offset = (page - 1) * page_size
+    if total == 0 or offset >= total:
+        page_rows = []
+    else:
+        page_rows = _query_user_page(query, sort_field, sort_order, page_size, offset)
 
     # 格式化返回数据
     users = [{
@@ -202,14 +343,14 @@ def get_user_list():
         'TotalConsumptionAmount': int(total_consumption_value or 0),
         'CreatedAt': _format_user_time(user.created_at),
         'UpdatedAt': _format_user_time(user.updated_at)
-    } for user, point_balance_value, wallet_balance_value, total_consumption_value in pagination.items]
+    } for user, point_balance_value, wallet_balance_value, total_consumption_value in page_rows]
 
     return jsonify({
         'Code': 0,
         'Message': 'success',
         'Data': {
-            'Total': pagination.total,
-            'CurrentPage': pagination.page,
+            'Total': total,
+            'CurrentPage': page,
             'PageSize': page_size,
             'Items': users
         }
