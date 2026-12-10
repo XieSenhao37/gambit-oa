@@ -12,13 +12,85 @@ class OALoadingAndGamesTest(unittest.TestCase):
     headers = fixtures.SettlementTest.headers
 
     def test_user_list_pagination_and_balance_sort(self):
+        from datetime import datetime
+        from app.models import PayOrder, PlayOrder, WalletAccount
         db.session.add(PointAccount(open_id='p', balance=120))
+        db.session.add(WalletAccount(open_id='p', balance=5600))
+        db.session.add(PlayOrder(id=1, open_id='p', store_id=1, in_time=datetime(2026, 1, 1)))
+        db.session.flush()
+        db.session.add(PayOrder(open_id='p', amount=3300, pay_status=1, pay_type=0, play_order_id=1, store_id=1))
         db.session.commit()
-        r = self.client.get('/admin_api/user/v1/list?SortField=PointBalance&SortOrder=desc&PageSize=1', headers=self.headers())
+
+        with patch('app.api.v1.user._consumption_subquery') as full_consumption:
+            r = self.client.get('/admin_api/user/v1/list?Current=1&PageSize=10', headers=self.headers())
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json['Data']['Total'], 3)
+            player = next(u for u in r.json['Data']['Items'] if u['OpenId'] == 'p')
+            self.assertEqual(
+                (player['PointBalance'], player['WalletBalance'], player['TotalConsumptionAmount']),
+                (120, 5600, 3300),
+            )
+
+            r = self.client.get('/admin_api/user/v1/list?SortField=PointBalance&SortOrder=desc&PageSize=1', headers=self.headers())
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json['Data']['Total'], 3)
+            self.assertEqual(r.json['Data']['Items'][0]['OpenId'], 'p')
+            self.assertEqual(r.json['Data']['Items'][0]['PointBalance'], 120)
+            self.assertEqual(r.json['Data']['Items'][0]['WalletBalance'], 5600)
+            self.assertEqual(r.json['Data']['Items'][0]['TotalConsumptionAmount'], 3300)
+
+            r = self.client.get('/admin_api/user/v1/list?SortField=WalletBalance&SortOrder=desc&PageSize=1', headers=self.headers())
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json['Data']['Items'][0]['OpenId'], 'p')
+            self.assertEqual(r.json['Data']['Items'][0]['WalletBalance'], 5600)
+            full_consumption.assert_not_called()
+
+        r = self.client.get('/admin_api/user/v1/list?SortField=TotalConsumptionAmount&SortOrder=desc&PageSize=1', headers=self.headers())
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json['Data']['Total'], 3)
         self.assertEqual(r.json['Data']['Items'][0]['OpenId'], 'p')
-        self.assertEqual(r.json['Data']['Items'][0]['PointBalance'], 120)
+        self.assertEqual(r.json['Data']['Items'][0]['TotalConsumptionAmount'], 3300)
+
+        r = self.client.get('/admin_api/user/v1/list?Current=5&PageSize=10', headers=self.headers())
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json['Data']['Total'], 3)
+        self.assertEqual(r.json['Data']['Items'], [])
+
+    def test_user_list_count_avoids_outer_joins_and_collation_matches_safely(self):
+        from sqlalchemy import event
+        from types import SimpleNamespace
+        from app.api.v1.user import _mysql_target_collation
+
+        executed = []
+        def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+            executed.append(statement)
+
+        event.listen(db.engine, 'before_cursor_execute', before_cursor_execute)
+        try:
+            r = self.client.get('/admin_api/user/v1/list?Current=1&PageSize=10', headers=self.headers())
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', before_cursor_execute)
+
+        self.assertEqual(r.status_code, 200)
+        count_sqls = [sql for sql in executed if 'count(' in sql.lower() and 'users' in sql.lower()]
+        self.assertEqual(len(count_sqls), 1)
+        self.assertNotIn('LEFT OUTER JOIN', count_sqls[0].upper())
+        self.assertNotIn('pay_orders', count_sqls[0].lower())
+
+        fake_mysql_bind = SimpleNamespace(dialect=SimpleNamespace(name='mysql'))
+        with patch.object(db.session, 'get_bind', return_value=fake_mysql_bind):
+            with patch.object(db.session, 'execute') as mock_exec:
+                mock_exec.return_value.all.return_value = [
+                    ('users', 'utf8mb4_0900_ai_ci'),
+                    ('wallet_accounts', 'utf8mb4_0900_ai_ci'),
+                ]
+                self.assertIsNone(_mysql_target_collation('wallet_accounts'))
+
+                mock_exec.return_value.all.return_value = [
+                    ('users', 'utf8mb4_0900_ai_ci'),
+                    ('wallet_accounts', 'utf8mb4_unicode_ci'),
+                ]
+                self.assertEqual(_mysql_target_collation('wallet_accounts'), 'utf8mb4_unicode_ci')
 
     def test_store_user_list_keeps_other_store_private(self):
         db.session.get(User, 3).registered_store_id = 2
@@ -28,16 +100,12 @@ class OALoadingAndGamesTest(unittest.TestCase):
         self.assertEqual([u['OpenId'] for u in r.json['Data']['Items']], ['p'])
 
     def test_mysql_zero_dates_do_not_crash_user_list(self):
-        from datetime import datetime
         from types import SimpleNamespace
         from pymysql.converters import convert_datetime
-        from flask_sqlalchemy.pagination import QueryPagination
         fake=SimpleNamespace(id=3,open_id='p',user_type=0,role=0,nick_name='test',gender=0,phone_number=None,
             month_card_expire=convert_datetime('0000-00-00 00:00:00'),
             created_at=convert_datetime('2026-01-02 12:34:56'),updated_at=convert_datetime('0000-00-00 00:00:00'))
-        def invalid_dates(pagination):
-            return [(fake,0,0,0)]
-        with patch.object(QueryPagination,'_query_items',invalid_dates):
+        with patch('app.api.v1.user._query_user_page', return_value=[(fake, 0, 0, 0)]):
             response=self.client.get('/admin_api/user/v1/list',headers=self.headers())
         self.assertEqual(response.status_code,200)
         row=response.json['Data']['Items'][0]
@@ -46,7 +114,7 @@ class OALoadingAndGamesTest(unittest.TestCase):
         self.assertEqual(row['CreatedAt'],'2026-01-02 12:34:56')
 
     def test_user_failure_has_safe_error_reference(self):
-        with patch('app.api.v1.user._consumption_subquery',side_effect=RuntimeError('private-data')):
+        with patch('app.api.v1.user._query_user_page',side_effect=RuntimeError('private-data')):
             with self.assertLogs(self.app.logger,level='ERROR') as logged:
                 response=self.client.get('/admin_api/user/v1/list',headers=self.headers())
         self.assertEqual(response.status_code,500)

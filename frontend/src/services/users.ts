@@ -7,6 +7,7 @@ export async function queryUsers(params: API.QueryUsersParams) {
     {
       method: 'GET',
       skipErrorHandler: true,
+      timeout: 30000,
       params,
     },
   );
