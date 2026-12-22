@@ -417,13 +417,13 @@ def export():
     coverage_start=report.payload.get('coverage_start',start.isoformat())
     writer.writerow(['结算周期',coverage_start,f'至 {end:%Y-%m-%d} 00:00:00（不含）',
                      '微信消费按支付成功时间；退款按退款成功时间；充值和购卡不重复计入普通消费'])
-    writer.writerow(['手续费口径','微信消费净额、储值本金净额、线上月卡分配逐店汇总 × 0.6%；免费赠卡、第三方验券及积分不计费；退款冲减基数，负手续费表示冲回'])
+    writer.writerow(['手续费口径','微信消费净额（含桌游租售）、储值本金净额、线上月卡分配逐店汇总 × 0.6%；免费赠卡、第三方验券及积分不计费；退款冲减基数，负手续费表示冲回'])
     writer.writerow(['门店','收益及补偿（元）','承担金额（元）','净额（元）','收付款方向'])
     for t in view['Totals']:
         writer.writerow([safe(t['StoreName']),f'{t["income"]/100:.2f}',f'{t["deduction"]/100:.2f}',f'{t["amount"]/100:.2f}',
             '总部净额（对账汇总）' if t['StoreId']==0 else '总部付门店' if t['amount']>0 else '门店转回总部' if t['amount']<0 else '无需转账'])
     writer.writerow([])
-    categories=[('wechat_play','游玩微信收款'),('wechat_catering','餐饮微信收款'),('wechat_refund','微信退款'),
+    categories=[('wechat_play','游玩微信收款'),('wechat_catering','餐饮微信收款'),('wechat_refund','微信退款'),('game_service','桌游租售净额'),
         ('wallet','储值本金净额'),('month_card','月卡分配'),('point_compensation','积分成本补偿'),('point_cost','积分承担成本'),('adjustment','其他调整'),('settlement_fee','手续费对净额的影响')]
     writer.writerow(['门店']+[label+'（元）' for _,label in categories]+['结算净额（元）'])
     for t in view['Totals']:

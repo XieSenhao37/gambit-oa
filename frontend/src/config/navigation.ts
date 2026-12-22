@@ -46,6 +46,9 @@ const aliases: Record<string, string[]> = {
   coupons: ['发券', '抵扣券', '抽奖优惠券'],
   'home-banners': ['轮播', '首页', '宣传'],
   'staff-access': ['权限', '员工', '门店授权'],
+  'finance-dashboard': ['利润', '损益表', '现金流', '渠道对账', '门店对比', 'COGS'],
+  'finance-ledger': ['报销', '审批', '打款', '日结', '平调', '调货', '财务字典', '切日'],
+  'finance-monthly': ['合同', '固定费用', '预付', '到货', '盘点', '分成', '月结', '关账'],
   dashboard: ['数据仪表盘', '营收', '统计'],
 };
 

@@ -232,6 +232,11 @@ class PayOrder(db.Model):
     description = db.Column(db.Text, comment='支付描述信息')
     expire_time = db.Column(db.DateTime, comment='订单过期时间')
     pay_end_time = db.Column(db.DateTime, comment='支付完成时间')
+    # Some historical databases predate retail. Leave the optional column out of
+    # ordinary SELECT, INSERT and RETURNING unless the caller explicitly uses it.
+    __mapper_args__ = {'eager_defaults': False}
+    retail_order_id = deferred(db.Column(db.Integer, nullable=True, server_default=db.text('NULL'),
+                                         comment='零售商城订单id'))
     board_game_order_id = db.Column(db.Integer, comment='桌游租售订单id')
     catering_id = db.Column(db.Integer, comment='餐饮订单id')
     coupon_id = db.Column(db.Integer, comment='优惠券记录 id')

@@ -22,6 +22,30 @@ class FeeSettlementTest(unittest.TestCase):
     def row(self, kind, amount, receiver=1, payer=0, reference='test'):
         return dict(kind=kind, amount=amount, payer_id=payer, receiver_id=receiver, reference=reference)
 
+    def test_game_service_report_and_export(self):
+        for key, amount in [('pay', 12000), ('refund', -2000)]:
+            service.add_entry(biz_key='game:'+key, kind='game_service', reference=key,
+                payer_id=0, receiver_id=1, amount=amount, event_at=datetime(2026,1,1), detail=key)
+        db.session.commit()
+        report = self.generate()
+        self.assertEqual(report.payload['fees'], [dict(StoreId=1, Base=10000, RateBps=60, Fee=60)])
+        self.assertEqual(cash.breakdown(report.payload['entries'])[1]['game_service'], 10000)
+        export = self.client.get(f'/admin_api/settlement/v1/export?Month=2026-01&ReportId={report.id}',
+                                 headers=self.headers()).data.decode('utf-8-sig')
+        for label in ('桌游租售净额', '含桌游租售', '99.40'):
+            self.assertIn(label, export)
+        self.confirm(report)
+        self.assertEqual(SettlementStatement.query.one().amount, 9940)
+
+    def test_legacy_pay_order_without_retail_column(self):
+        from app.models import PayOrder
+        self.payment(retail_order_id=42)
+        self.assertEqual(PayOrder.query.one().retail_order_id, 42)
+        db.session.remove()
+        db.session.execute(db.text('ALTER TABLE pay_orders DROP COLUMN retail_order_id'))
+        self.payment(2)
+        self.assertEqual([e['amount'] for e in cash.candidates('2026-01')], [10000, 10000])
+
     def test_aggregate_rounding_not_each_payment_and_signed_refunds(self):
         details, rows = fees.calculate('2026-01', [self.row('wechat_play',50), self.row('wechat_catering',50)])
         self.assertEqual(details,[dict(StoreId=1,Base=100,RateBps=60,Fee=1)])

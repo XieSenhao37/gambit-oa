@@ -282,6 +282,39 @@
     }
   },
   {
+    "id": "finance-dashboard",
+    "path": "/finance-dashboard",
+    "name": "财务经营大盘",
+    "component": "./FinanceDashboard",
+    "scope": "store",
+    "group": {
+      "id": "finance-center",
+      "name": "经营与财务"
+    }
+  },
+  {
+    "id": "finance-ledger",
+    "path": "/finance-ledger",
+    "name": "收支与报销台账",
+    "component": "./FinanceLedger",
+    "scope": "store",
+    "group": {
+      "id": "finance-center",
+      "name": "经营与财务"
+    }
+  },
+  {
+    "id": "finance-monthly",
+    "path": "/finance-monthly",
+    "name": "月度固定费与关账",
+    "component": "./FinanceMonthly",
+    "scope": "store",
+    "group": {
+      "id": "finance-center",
+      "name": "经营与财务"
+    }
+  },
+  {
     "id": "settlement",
     "path": "/settlement",
     "name": "门店结算",

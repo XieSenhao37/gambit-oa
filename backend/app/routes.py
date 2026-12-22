@@ -1,3 +1,4 @@
+from app.api.v1.finance import bp as finance_bp
 from flask import Blueprint, jsonify
 from app.api.v1.game_services import bp as game_services_bp
 from app.api.v1.coupon import bp as coupon_bp
@@ -29,6 +30,7 @@ api_v1 = Blueprint('api_v1', __name__, url_prefix='/admin_api')
 # 注册各个模块的路由
 api_v1.register_blueprint(game_services_bp, url_prefix='/game-service/v1')
 api_v1.register_blueprint(coupon_bp, url_prefix='/coupon/v1')
+api_v1.register_blueprint(finance_bp, url_prefix='/finance/v1')
 api_v1.register_blueprint(retail_bp, url_prefix='/retail/v1')
 api_v1.register_blueprint(play_pricing_bp, url_prefix="/play-pricing/v1")
 api_v1.register_blueprint(banner_bp, url_prefix="/banner/v1")

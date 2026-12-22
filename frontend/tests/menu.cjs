@@ -10,7 +10,11 @@ const menu = ids => JSON.parse(JSON.stringify(context.exports.getGroupedMenuData
 assert.deepEqual(menu([]), []);
 assert.deepEqual(menu(['orders']), [{path:'/order-center',name:'订单中心',children:[{path:'/orders',name:'游玩订单'}]}]);
 const full = menu(pages.map(p => p.id));
-assert.deepEqual(full.map(p=>p.name), ['工作台','订单中心','桌游管理','餐饮管理','会员与积分','活动与展示','经营与财务','系统设置']);
+assert.deepEqual(full.map(p=>p.name), ['工作台','订单中心','桌游管理','餐饮管理','会员与积分','活动与展示','经营与财务','系统设置','零售商城']);
+assert.deepEqual(full.find(group => group.path === '/finance-center').children.map(page => page.path),
+  ['/dashboard', '/finance-dashboard', '/finance-ledger', '/finance-monthly', '/settlement']);
+assert.deepEqual(menu(['finance-dashboard']), [{path:'/finance-center',name:'经营与财务',
+  children:[{path:'/finance-dashboard',name:'财务经营大盘'}]}]);
 const leaves = full.flatMap(p=>p.children || [p]).map(p=>p.path);
 assert.equal(leaves.length, pages.length);
 assert.equal(new Set(leaves).size,pages.length);

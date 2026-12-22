@@ -1,7 +1,7 @@
 """Read-only filters on scoped report entries, applied before pagination."""
 from datetime import date
 
-KINDS = {'wechat_play', 'wechat_catering', 'wechat_refund', 'wallet', 'wallet_refund',
+KINDS = {'wechat_play', 'wechat_catering', 'wechat_refund', 'game_service', 'wallet', 'wallet_refund',
          'month_card', 'month_card_carry', 'point_cost', 'settlement_fee'}
 
 

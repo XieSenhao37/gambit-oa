@@ -1,0 +1,100 @@
+.oa-finance {
+  margin: 16px 24px 32px;
+  color: var(--oa-ink);
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  .oa-section-heading,
+  .finance-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .finance-tools .ant-segmented-item-selected {
+    color: var(--oa-accent);
+  }
+  .ant-table-cell a {
+    font-weight: 500;
+  }
+  .finance-summary td {
+    background: var(--oa-soft);
+    font-weight: 600;
+  }
+  .finance-negative {
+    color: #c53030;
+  }
+  .finance-kpis {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1px;
+    border: 1px solid var(--oa-line);
+    background: var(--oa-line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .finance-kpis > div {
+    background: white;
+    padding: 20px 24px;
+    color: var(--oa-muted);
+  }
+  .finance-kpis strong {
+    display: block;
+    color: var(--oa-ink);
+    font-size: clamp(19px, 2vw, 29px);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    margin-top: 6px;
+  }
+  .finance-kpis small {
+    display: block;
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  .finance-kpis .finance-profit {
+    background: var(--oa-ink);
+    color: #dadde4;
+    strong {
+      color: white;
+    }
+  }
+  .finance-notices {
+    padding: 12px 18px;
+    background: white;
+    border: 1px solid var(--oa-line);
+    border-radius: 10px;
+  }
+  .finance-grid {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ant-tabs-nav {
+    margin-bottom: 18px;
+  }
+  .ant-tabs-content-holder {
+    min-width: 0;
+  }
+  .ant-descriptions-item-content {
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 1050px) {
+    .finance-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 720px) {
+    margin: 12px;
+    .oa-panel {
+      padding: 14px;
+    }
+    .finance-kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .finance-kpis > div {
+      padding: 14px;
+    }
+  }
+}

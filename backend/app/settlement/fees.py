@@ -16,7 +16,7 @@ def calculate(month, entries):
 
     def eligible(row, seen=None):
         kind = row['kind']
-        if kind in ('wechat_play', 'wechat_catering', 'wechat_refund', 'wallet', 'wallet_refund'):
+        if kind in ('wechat_play', 'wechat_catering', 'wechat_refund', 'game_service', 'wallet', 'wallet_refund'):
             return True
         if kind in ('point_cost', 'settlement_fee'):
             return False
