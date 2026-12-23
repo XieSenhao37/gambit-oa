@@ -1,6 +1,8 @@
 """Authenticated OA gateway. All financial writes and voucher ACLs belong to Go."""
+from concurrent.futures import ThreadPoolExecutor
 from flask import Blueprint, abort, current_app, g, jsonify, request
 import requests
+from requests.adapters import HTTPAdapter
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.middlewares.auth import login_required
@@ -20,6 +22,13 @@ WITH_STORE = {'daily-close', 'inventory/counts', 'inventory/moves',
               'attachments/upload', 'policy', 'payouts', 'cards-share', 'contracts',
               'contracts/generate', 'periods/store-submit', 'periods/close'}
 
+_ORIG_REQUEST = requests.request
+_SESSION = requests.Session()
+_ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=32)
+_SESSION.mount('http://', _ADAPTER)
+_SESSION.mount('https://', _ADAPTER)
+_POOL = ThreadPoolExecutor(max_workers=8)
+
 
 class UpstreamError(Exception):
     def __init__(self, message, status=502):
@@ -33,7 +42,7 @@ def role(path):
     return 'manager' if g.grants.get(g.store_id) == 'manager' else 'worker'
 
 
-def upstream(path, params=None, body=None):
+def _upstream_context(path):
     base = (current_app.config.get('GAMBIT_SERVER_BASE_URL') or '').rstrip('/')
     token = current_app.config.get('GAMBIT_INTERNAL_TOKEN')
     if not base or not token:
@@ -45,10 +54,15 @@ def upstream(path, params=None, body=None):
         raise UpstreamError('无效员工编号', 403)
     headers = {'X-GAMBIT-INTERNAL-TOKEN': token, 'X-Gambit-Staff-ID': str(staff_id),
                'X-Gambit-Role': role(path), 'X-Gambit-Store-ID': str(g.store_id)}
+    return base, headers
+
+
+def _upstream_call(base, headers, path, params=None, body=None):
+    sender = _SESSION.request if requests.request is _ORIG_REQUEST else requests.request
     try:
-        res = requests.request('POST' if body is not None else 'GET',
+        res = sender('POST' if body is not None else 'GET',
             f'{base}/microapp_api/admin/finance/v1/{path}', headers=headers,
-            params=params, json=body, timeout=(3, 20), allow_redirects=False)
+            params=params, json=body, timeout=(3, 25), allow_redirects=False)
         res.raise_for_status()
         result = res.json()
         if not isinstance(result, dict) or 'Code' not in result:
@@ -58,6 +72,11 @@ def upstream(path, params=None, body=None):
         return result.get('Data')
     except (requests.RequestException, ValueError):
         raise UpstreamError('财务服务未响应，请刷新核对后按原编号重试')
+
+
+def upstream(path, params=None, body=None):
+    base, headers = _upstream_context(path)
+    return _upstream_call(base, headers, path, params=params, body=body)
 
 
 @bp.errorhandler(UpstreamError)
@@ -198,6 +217,33 @@ def dashboard():
         except UpstreamError as exc:
             warnings.append(f'{path}：{exc}')
             return None
+
+    def read_batch(calls):
+        if len(calls) <= 1 or requests.request is not _ORIG_REQUEST:
+            return [read(path, **params) for path, params in calls]
+        prepared = []
+        for path, params in calls:
+            try:
+                prepared.append((path, params, _upstream_context(path), None))
+            except UpstreamError as exc:
+                prepared.append((path, params, None, exc))
+        futures = {}
+        for idx, (path, params, ctx, exc) in enumerate(prepared):
+            if ctx is not None:
+                base, headers = ctx
+                futures[idx] = _POOL.submit(_upstream_call, base, headers, path, params)
+        results = [None] * len(calls)
+        for idx, (path, _, _, exc) in enumerate(prepared):
+            if exc is not None:
+                warnings.append(f'{path}：{exc}')
+                continue
+            try:
+                results[idx] = futures[idx].result()
+            except UpstreamError as err:
+                warnings.append(f'{path}：{err}')
+        return results
+
+    read.batch = read_batch
 
     try:
         data = metrics.dashboard(month, sid if scope == 'store' else None, g.store_id,

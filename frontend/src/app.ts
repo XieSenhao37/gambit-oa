@@ -152,6 +152,12 @@ export const request: RequestConfig = {
     // 错误处理
     errorHandler: (error: any, options) => {
       if (
+        error?.code === 'ERR_CANCELED' ||
+        error?.name === 'CanceledError' ||
+        error?.__CANCEL__
+      )
+        throw error;
+      if (
         options.skipErrorHandler &&
         (error.response?.status !== 401 ||
           window.location.pathname === '/login')

@@ -25,6 +25,131 @@ CARD_KINDS = ('month_card', 'month_card_carry')
 INVENTORY = ('Opening', 'Receipts', 'Returns', 'TransferIn', 'TransferOut',
              'Prizes', 'Losses', 'Closing', 'COGS')
 
+_RETAIL_SCHEMA_CACHE = {}
+
+
+def _retail_schema_info(schema):
+    engine = db.engine
+    if engine.dialect.name != 'sqlite':
+        key = str(engine.url)
+        cached = _RETAIL_SCHEMA_CACHE.get(key)
+        if cached is not None:
+            return cached
+    refund_cols = {c['name'] for c in schema.get_columns('retail_after_sale_lines')}
+    line_key = next((k for k in ('order_line_id', 'line_id', 'order_item_id') if k in refund_cols), None)
+    table = next((t for t in ('retail_order_lines', 'retail_order_items') if schema.has_table(t)), None)
+    cols = {c['name'] for c in schema.get_columns(table)} if table else set()
+    info = (line_key, table, cols)
+    if engine.dialect.name != 'sqlite':
+        _RETAIL_SCHEMA_CACHE[str(engine.url)] = info
+    return info
+
+
+def _prefetch_store_data(sids, month, catalog, reports, periods):
+    if len(sids) <= 1:
+        return None
+    params = dict(sids=list(sids), month=month, prefix=month + '-%')
+    expand = bindparam('sids', expanding=True)
+
+    # 1. Manual postings for all selected stores in one query
+    manual_by_store = defaultdict(list)
+    q_manual = text("""SELECT p.id,p.store_id,p.business_line_id,p.expense_category_id,p.card_subcategory_id,
+        p.document_id,p.daily_close_id,p.transfer_id,p.amount,p.debit,p.credit,
+        COALESCE(d.source,c.source) AS source,COALESCE(d.method,c.method) AS method,
+        COALESCE(d.account_id,c.account_id) AS account FROM finance_postings p
+        LEFT JOIN finance_documents d ON d.id=p.document_id
+        LEFT JOIN finance_daily_closes c ON c.id=p.daily_close_id
+        WHERE p.store_id IN :sids AND p.month=:month AND (p.credit='income' OR p.debit='expense')""").bindparams(expand)
+    for r in db.session.execute(q_manual, params).mappings():
+        ref = (f'单据 #{r.document_id}' if r.document_id else f'日结 #{r.daily_close_id}'
+               if r.daily_close_id else f'平调 #{r.transfer_id}' if r.transfer_id else f'分录 #{r.id}')
+        manual_by_store[r.store_id].append(
+            event(CHANNELS.get(r.source, r.source or '库存'), ref, r.business_line_id,
+                  r.amount, r.card_subcategory_id, r.expense_category_id if r.debit == 'expense' else 0,
+                  DocumentID=r.document_id, Method=r.method, AccountID=r.account)
+        )
+
+    # 2. Daily closes for all selected stores in one query
+    closes_by_store = defaultdict(list)
+    q_closes = text("""SELECT id,store_id,biz_date,source,terminal,shift,raw_amount,covered_amount,
+        net_amount,account_id,method FROM finance_daily_closes
+        WHERE store_id IN :sids AND biz_date LIKE :prefix ORDER BY biz_date DESC,id DESC""").bindparams(expand)
+    for r in db.session.execute(q_closes, params).mappings():
+        closes_by_store[r.store_id].append(
+            dict(ID=r.id, BizDate=r.biz_date, Source=r.source, Terminal=r.terminal,
+                 Shift=r.shift, RawAmount=r.raw_amount, CoveredAmount=r.covered_amount,
+                 NetAmount=r.net_amount, AccountID=r.account_id, Method=r.method)
+        )
+
+    # 3. Pending reimbursement claims for all selected stores in one query
+    pending_by_store = {sid: 0 for sid in sids}
+    q_pending = text("""SELECT store_id,count(*) AS n FROM finance_documents
+        WHERE store_id IN :sids AND month=:month AND kind='reimbursement'
+        AND status IN ('pending','reviewed') GROUP BY store_id""").bindparams(expand)
+    for r in db.session.execute(q_pending, params).mappings():
+        pending_by_store[r.store_id] = r.n
+
+    # 4. If all open stores share the same cutoff window, prefetch play/catering/wallet/game_service in bulk
+    open_sids = [sid for sid in sids if sid in reports and reports[sid].get('Status') != 'closed']
+    cutoffs = {next((v['CutoffMinutes'] for v in catalog.get('policies') or [] if v['StoreID'] == sid), 0)
+               for sid in open_sids}
+    auto_by_store = None
+    if open_sids and len(cutoffs) == 1:
+        start, end = month_bounds(month)
+        offset = timedelta(minutes=next(iter(cutoffs)))
+        ap = dict(sids=open_sids, start=start + offset, end=end + offset)
+        auto_by_store = {sid: [] for sid in open_sids}
+        where = """p.store_id IN :sids AND p.deleted_at IS NULL AND p.pay_status IN (1,3)
+            AND p.pay_type IN (0,4) AND p.month_card_order_id IS NULL
+            AND p.wallet_recharge_order_id IS NULL AND p.group_activity_participant_id IS NULL
+            AND (p.play_order_id IS NOT NULL OR p.catering_id IS NOT NULL)"""
+        payments = db.session.execute(text(f"""SELECT p.id,p.store_id,p.play_order_id,p.catering_id,p.wechat_amount AS amount
+            FROM pay_orders p WHERE {where} AND p.pay_end_time>=:start AND p.pay_end_time<:end""").bindparams(expand), ap).mappings().all()
+        refunds = db.session.execute(text(f"""SELECT p.id,p.store_id,p.play_order_id,p.catering_id,-p.wechat_refund_amount AS amount,
+            (SELECT count(*) FROM refund_requests x WHERE x.pay_order_id=p.id AND x.deleted_at IS NULL
+            AND x.status='refunded') AS successes
+            FROM pay_orders p JOIN refund_requests r ON r.pay_order_id=p.id WHERE {where}
+            AND r.deleted_at IS NULL AND r.status='refunded'
+            AND r.refunded_at>=:start AND r.refunded_at<:end""").bindparams(expand), ap).mappings().all()
+        if any(r.successes != 1 for r in refunds):
+            # Fall back to per-store evaluation so only the affected store raises
+            auto_by_store = None
+        else:
+            join = "('pay:' || p.id)" if db.engine.dialect.name == 'sqlite' else "CONCAT('pay:',p.id)"
+            wallet = db.session.execute(text(f"""SELECT p.id,e.receiver_id AS store_id,p.play_order_id,p.catering_id,e.amount FROM settlement_entries e
+                JOIN pay_orders p ON e.reference={join}
+                WHERE e.receiver_id IN :sids AND e.event_at>=:start AND e.event_at<:end
+                AND e.kind IN ('wallet','wallet_refund')""").bindparams(expand), ap).mappings().all()
+            bad_store = set()
+            for source, group in [('微信', payments), ('微信', refunds), ('储值本金', wallet)]:
+                for r in group:
+                    if bool(r.play_order_id) == bool(r.catering_id):
+                        bad_store.add(r.store_id)
+                        continue
+                    if r.amount:
+                        auto_by_store[r.store_id].append(
+                            event(source, f'支付 #{r.id}', 1 if r.play_order_id else 2, r.amount)
+                        )
+            for r in db.session.execute(text("""SELECT id,store_id,service_amount FROM game_service_movements
+                WHERE store_id IN :sids AND created_at>=:start AND created_at<:end AND service_amount<>0""").bindparams(expand), ap).mappings():
+                auto_by_store[r.store_id].append(event('桌游租售', f'变动 #{r.id}', 1, r.service_amount))
+            retail_sids = {
+                r.store_id for r in db.session.execute(text("""SELECT DISTINCT store_id FROM retail_orders
+                    WHERE store_id IN :sids AND paid_at>=:start AND paid_at<:end
+                    AND status IN ('paid','shipped','completed','refunded','fulfilled')""").bindparams(expand), ap).mappings()
+            } | {
+                r.store_id for r in db.session.execute(text("""SELECT DISTINCT a.store_id FROM retail_after_sales a
+                    JOIN refund_requests r ON r.id=a.refund_request_id WHERE a.store_id IN :sids
+                    AND r.status='refunded' AND r.deleted_at IS NULL AND r.refunded_at>=:start AND r.refunded_at<:end""").bindparams(expand), ap).mappings()
+            }
+            for sid in bad_store:
+                auto_by_store.pop(sid, None)
+    else:
+        retail_sids = set(open_sids)
+
+    return dict(manual=manual_by_store, closes=closes_by_store, pending=pending_by_store,
+                auto_base=auto_by_store, retail_sids=retail_sids)
+
 
 def stores():
     return [dict(ID=s.id, Name=s.name) for s in db.session.query(Store.id, Store.name)
@@ -136,8 +261,7 @@ def retail(p, catalog, schema, warnings):
     paid = rows("""SELECT id,amount FROM retail_orders WHERE store_id=:sid
         AND paid_at>=:start AND paid_at<:end
         AND status IN ('paid','shipped','completed','refunded','fulfilled')""", p)
-    refund_cols = {c['name'] for c in schema.get_columns('retail_after_sale_lines')}
-    line_key = next((k for k in ('order_line_id', 'line_id', 'order_item_id') if k in refund_cols), None)
+    line_key, table, cols = _retail_schema_info(schema)
     refunds = rows(f"""SELECT a.id,l.amount,{('l.'+line_key) if line_key else 'NULL'} AS line_id
         FROM retail_after_sale_lines l JOIN retail_after_sales a ON a.id=l.after_sale_id
         JOIN refund_requests r ON r.id=a.refund_request_id WHERE a.store_id=:sid
@@ -146,8 +270,8 @@ def retail(p, catalog, schema, warnings):
         return
     groups, dims = defaultdict(dict), {}
     try:
-        table = next(t for t in ('retail_order_lines', 'retail_order_items') if schema.has_table(t))
-        cols = {c['name'] for c in schema.get_columns(table)}
+        if not table:
+            raise StopIteration
         category = 'l.category_id' if 'category_id' in cols else 'pr.category_id'
         products = '' if 'category_id' in cols else 'LEFT JOIN retail_products pr ON pr.id=l.product_id'
         query = text(f"""SELECT l.id,l.order_id,l.amount,c.name FROM {table} l
@@ -277,7 +401,7 @@ def snapshot_events(report):
             yield event(name, f"清分 v{report['SettlementVersion']} · 关账快照", biz, auto[key])
 
 
-def store_statement(store, report, period, inventory, month, catalog, schema, cards, warnings):
+def store_statement(store, report, period, inventory, month, catalog, schema, cards, warnings, prefetched=None):
     sid = store['ID']
     start, end = month_bounds(month)
     cutoff = next((v['CutoffMinutes'] for v in catalog.get('policies') or []
@@ -298,12 +422,18 @@ def store_statement(store, report, period, inventory, month, catalog, schema, ca
             report.update(inventory)
         if cards is None:
             raise ValueError('月卡分配未就绪')
-        auto = list(automatic(dict(sid=sid, start=start+offset, end=end+offset),
-                              catalog, schema, warnings))
+        p = dict(sid=sid, start=start+offset, end=end+offset)
+        auto_base = prefetched.get('auto_base') if prefetched else None
+        if auto_base is not None and sid in auto_base:
+            auto = list(auto_base[sid])
+            if sid in (prefetched.get('retail_sids') or ()):
+                auto.extend(retail(p, catalog, schema, warnings))
+        else:
+            auto = list(automatic(p, catalog, schema, warnings))
         auto.extend(item for receiver, item in cards if receiver == sid)
         status = 'settlement_confirmed' if report.get('SettlementReportID') else (
             'pre_close' if period.get('Status') == 'store_submitted' or end+offset <= now() else 'realtime')
-    entries = list(manual(sid, month))
+    entries = list(prefetched['manual'][sid]) if prefetched else list(manual(sid, month))
     # Never add the Go automatic component a second time. Check the independent
     # posting breakdown against the upstream totals before displaying details.
     check = contribution(entries, 0)
@@ -314,7 +444,7 @@ def store_statement(store, report, period, inventory, month, catalog, schema, ca
     result = summarize(store, report, items, catalog, status)
     if closed and (result['Income'] != report['Income'] or result['Profit'] != report['Profit']):
         raise ValueError('关账快照与分录不一致')
-    closes = daily_closes(sid, month)
+    closes = prefetched['closes'][sid] if prefetched else daily_closes(sid, month)
     # Compare the total for each register with postings, not with a second
     # revenue stream. Unclosed receipts remain visible as a difference.
     reconciled = defaultdict(lambda: [0, 0, 0, 0])
@@ -333,9 +463,10 @@ def store_statement(store, report, period, inventory, month, catalog, schema, ca
     dates = {c['BizDate'] for c in closes}
     result['MissingDays'] = sum((start + timedelta(days=n)).date().isoformat() not in dates
                                 for n in range(elapsed))
-    result['PendingClaims'] = rows("""SELECT count(*) AS n FROM finance_documents
+    result['PendingClaims'] = (prefetched['pending'][sid] if prefetched else
+        rows("""SELECT count(*) AS n FROM finance_documents
         WHERE store_id=:sid AND month=:month AND kind='reimbursement'
-        AND status IN ('pending','reviewed')""", dict(sid=sid, month=month))[0].n
+        AND status IN ('pending','reviewed')""", dict(sid=sid, month=month))[0].n)
     if result['COGS'] is not None:
         for key, name, sign in [('Opening','期初',1), ('Receipts','到货',1), ('Returns','退回',-1),
                                 ('TransferIn','调入',1), ('TransferOut','调出',-1), ('Prizes','奖品',-1),
@@ -372,16 +503,29 @@ def dashboard(month, target, current_store, read, warnings, args):
     selected = [s for s in stores() if target is None or s['ID'] == target]
     if not selected:
         return dict(Stores=[], Warnings=['未找到营业中的门店'])
-    catalog = read('catalog')
-    overview = read('overview', Month=month, StoreID=target or 0) if catalog else None
-    if not overview:
-        return dict(Stores=[], Warnings=warnings or ['财务概览未就绪'])
-    periods = {v['StoreID']: v for v in read('periods', Month=month) or []}
-    # Go restricts inventory detail to the actor's store. Peer summary fields
-    # are already embedded in overview and do not require impersonation.
-    inventory = {}
-    if target in (None, current_store):
-        inventory = read('inventory', Month=month, StoreID=current_store) or {}
+    batch = getattr(read, 'batch', None)
+    if batch is not None:
+        calls = [('catalog', {}), ('overview', dict(Month=month, StoreID=target or 0)),
+                 ('periods', dict(Month=month))]
+        if target in (None, current_store):
+            calls.append(('inventory', dict(Month=month, StoreID=current_store)))
+        res = batch(calls)
+        catalog, overview = res[0], res[1]
+        if not catalog or not overview:
+            return dict(Stores=[], Warnings=warnings or ['财务概览未就绪'])
+        periods = {v['StoreID']: v for v in res[2] or []}
+        inventory = (res[3] or {}) if len(res) > 3 else {}
+    else:
+        catalog = read('catalog')
+        overview = read('overview', Month=month, StoreID=target or 0) if catalog else None
+        if not overview:
+            return dict(Stores=[], Warnings=warnings or ['财务概览未就绪'])
+        periods = {v['StoreID']: v for v in read('periods', Month=month) or []}
+        # Go restricts inventory detail to the actor's store. Peer summary fields
+        # are already embedded in overview and do not require impersonation.
+        inventory = {}
+        if target in (None, current_store):
+            inventory = read('inventory', Month=month, StoreID=current_store) or {}
     reports = {v['StoreID']: v for v in overview}
     cards = None
     if any(v['Status'] != 'closed' for v in overview):
@@ -393,12 +537,17 @@ def dashboard(month, target, current_store, read, warnings, args):
             warnings.append('月卡数据未就绪')
     results, details = [], []
     schema = inspect(db.session.connection())
+    prefetched = None
+    try:
+        prefetched = _prefetch_store_data([s['ID'] for s in selected], month, catalog, reports, periods)
+    except SQLAlchemyError:
+        prefetched = None
     for store in selected:
         sid = store['ID']
         try:
             result, events = store_statement(store, reports[sid], periods[sid],
                 inventory.get('Inventory') if sid == current_store else None,
-                month, catalog, schema, cards, warnings)
+                month, catalog, schema, cards, warnings, prefetched=prefetched)
             results.append(result)
             if args.get('Metric'):
                 details.extend(events)
