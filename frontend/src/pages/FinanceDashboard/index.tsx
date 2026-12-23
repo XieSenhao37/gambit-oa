@@ -500,11 +500,13 @@ export default function FinanceDashboard() {
   const [month, setMonth] = useState(dayjs().format('YYYY-MM'));
   const [scope, setScope] = useState('all');
   const [version, refresh] = useState(0);
-  const key = month + scope + version;
+  const queryScope = scope === 'store' ? 'store' : 'all';
+  const sid = getCurrentStoreId();
+  const key = `${month}:${queryScope}:${queryScope === 'store' ? sid : 0}:${version}`;
   const { data, error } = useLoad(key, (s) =>
     get<Dashboard>(
       'dashboard',
-      { Month: month, Scope: scope, StoreId: getCurrentStoreId() },
+      { Month: month, Scope: queryScope, StoreId: sid },
       s,
     ),
   );

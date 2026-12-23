@@ -505,16 +505,25 @@ def dashboard(month, target, current_store, read, warnings, args):
         return dict(Stores=[], Warnings=['未找到营业中的门店'])
     batch = getattr(read, 'batch', None)
     if batch is not None:
-        calls = [('catalog', {}), ('overview', dict(Month=month, StoreID=target or 0)),
-                 ('periods', dict(Month=month))]
+        calls = [('catalog', {}), ('periods', dict(Month=month))]
         if target in (None, current_store):
             calls.append(('inventory', dict(Month=month, StoreID=current_store)))
+        ov_start = len(calls)
+        if target is None and len(selected) > 1:
+            for s in selected:
+                calls.append(('overview', dict(Month=month, StoreID=s['ID'])))
+        else:
+            calls.append(('overview', dict(Month=month, StoreID=target or 0)))
         res = batch(calls)
-        catalog, overview = res[0], res[1]
+        catalog = res[0]
+        periods = {v['StoreID']: v for v in res[1] or []}
+        inventory = (res[2] or {}) if target in (None, current_store) else {}
+        overview = []
+        for chunk in res[ov_start:]:
+            if isinstance(chunk, list):
+                overview.extend(chunk)
         if not catalog or not overview:
             return dict(Stores=[], Warnings=warnings or ['财务概览未就绪'])
-        periods = {v['StoreID']: v for v in res[2] or []}
-        inventory = (res[3] or {}) if len(res) > 3 else {}
     else:
         catalog = read('catalog')
         overview = read('overview', Month=month, StoreID=target or 0) if catalog else None
